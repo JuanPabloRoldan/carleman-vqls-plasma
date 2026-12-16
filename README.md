@@ -47,7 +47,7 @@ Each stage folder explains how to run its scripts.
 
 ## AI use
 
-I used Claude (Anthropic) as a tutor and reviewer: explaining background material, pointing me to sources, and critiquing my code and plots. Claude also set up the repository scaffolding (folder layout, this README, stage README templates, requirements file). All solver code, derivations and results are my own. Commits that contain Claude-written content are marked with a `Co-authored-by: Claude` trailer.
+I use Claude (Anthropic) as a collaborator. Claude explains background material, points me to sources, drafts study notes, set up the repository scaffolding, and writes implementation code. I own the questions, the derivations, the predictions made before each run, the validation checks and the interpretation of results. Every commit that contains Claude-written content carries a `Co-authored-by: Claude` trailer, and each stage README says who wrote what.
 
 ## References
 

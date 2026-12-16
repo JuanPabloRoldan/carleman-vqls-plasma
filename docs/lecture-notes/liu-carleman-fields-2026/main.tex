@@ -1,0 +1,365 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,bm,mathtools}
+\usepackage{graphicx,xcolor,hyperref,enumitem}
+\usepackage[most]{tcolorbox}
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black,citecolor=blue!50!black}
+
+\newtheorem{theorem}{Theorem}
+\newtheorem{proposition}{Proposition}
+\theoremstyle{remark}
+\newtheorem*{remark}{Remark}
+
+\newtcolorbox{commentary}[1][]{colback=yellow!6,colframe=orange!60!black,fonttitle=\bfseries,title=Commentary (not from the lecture)#1}
+\newcommand{\ts}[1]{\textcolor{gray}{\small[#1]}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\norm}[1]{\left\lVert #1\right\rVert}
+
+\title{Notes on ``Nonlinear Problems (Carleman Linearization)''\\[2pt]
+\large Fields Institute, Workshop on Quantum Algorithms for Differential Equations (July 2026)}
+\author{Study notes by Juan P.\ Roldan, drafted with Claude\thanks{Prepared from the public lecture recording (\url{https://www.youtube.com/watch?v=SXHL-80HTTw}) and its auto-generated transcript. The speaker appears to be Jin-Peng Liu, first author of the 2021 PNAS paper discussed below. These are personal study notes, not an official transcript. Errors are ours. Gray tags such as \ts{13:50} are video timestamps. Yellow boxes are our own commentary.}}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Quantum mechanics is linear, so a quantum computer cannot directly evolve a nonlinear ODE. Carleman linearization gets around this by lifting the state $u$ to the infinite sequence of tensor powers $(u, u^{\otimes 2}, u^{\otimes 3},\dots)$, which evolves \emph{linearly}. The infinite system is then truncated at level $N$ and handed to any quantum linear-ODE solver. These notes follow the lecture in order: motivation, the lift (scalar and vector), its structure, truncation error via Duhamel's principle, the convergence condition $R<1$, the resulting quantum algorithm, and a survey of improvements since 2021, including the 2026 weakly nonlinear plasma application. We add a few derivations the lecture skips, and one observation that matters for our project: for unforced quadratic systems, level-$N$ Carleman truncation is \emph{exactly} the order-$N$ perturbation series.
+\end{abstract}
+
+\tableofcontents
+\bigskip
+
+%=====================================================================
+\section{Road map}\label{sec:roadmap}
+\ts{0:00--2:12}
+The previous lecture in the workshop covered quantum algorithms for \emph{linear} ODEs. This one treats \emph{nonlinear} ODEs through Carleman linearization. Later lectures cover stochastic DEs and Koopman-type embeddings. The plan:
+\begin{enumerate}[nosep]
+  \item \textbf{Mechanics:} turn a nonlinear ODE into an infinite linear ODE by lifting to monomials.
+  \item \textbf{Analysis:} when the truncation error converges, how fast, and when it must fail.
+  \item \textbf{Computation:} a quantum algorithm for the finite linearized ODE.
+  \item \textbf{Applications:} logistic/Riccati-type equations, the Fisher--KPP equation, reaction--diffusion and other PDEs.
+  \item \textbf{Extensions beyond pure dissipation:} rescaling, shifting the expansion point, Lyapunov-weighted norms, non-resonance conditions.
+\end{enumerate}
+
+%=====================================================================
+\section{Why nonlinear is hard on a quantum computer}\label{sec:why}
+
+\subsection{Recap: the linear case}
+\ts{2:12--3:43}
+For a linear initial value problem
+\begin{equation}
+  \dot u = A u + b, \qquad u(0)=u_0, \qquad u\in\R^n,
+\end{equation}
+the solution is a \emph{linear} (affine) map of the data $(u_0,b)$. The quantum toolbox handles it directly:
+\begin{itemize}[nosep]
+  \item If $A$ is anti-Hermitian (unitary evolution), use Hamiltonian simulation.
+  \item If not, use linear-system-based methods (history-state solves), linear combination of Hamiltonian simulation (LCHS), Schr\"odingerization, or other evolution-based methods.
+\end{itemize}
+The cost parameters are explicit: dimension $n$, sparsity $s$, evolution time $T$, matrix norm, condition number, precision $\epsilon$. The standard pipeline is: prepare the initial state $\to$ apply the linear quantum routine $\to$ obtain the output state $\to$ measure an observable.
+
+\subsection{The nonlinear problem}
+\ts{3:43--5:31}
+The prototype is a polynomial vector field. The quadratic case is
+\begin{equation}\label{eq:quad}
+  \dot u = F_0 + F_1 u + F_2\,(u\otimes u), \qquad u(0)=u_0\in\R^n,
+\end{equation}
+where $F_0\in\R^n$ is an inhomogeneous forcing term, $F_1\in\R^{n\times n}$ is the linear coupling, and $F_2\in\R^{n\times n^2}$ is the quadratic coupling. Degree-$r$ fields $F_r\,u^{\otimes r}$ are handled the same way. A PDE fits this form after spatial semi-discretization (method of lines), with $n$ the number of degrees of freedom. The usual output is a quantum state proportional to $u(T)$, or an observable of it.
+
+\subsection{The fundamental obstruction}
+\ts{5:31--7:00}
+Quantum evolution is \emph{linear}. Unitaries map states to states, channels map density matrices to density matrices, and both are linear. The no-cloning theorem forbids the map $|\psi\rangle\mapsto|\psi\rangle|\psi\rangle$ for unknown $|\psi\rangle$, so the quadratic term $u\otimes u$ cannot simply be formed from one copy of $u$. A classical map, by contrast, can be quadratic.
+
+The way out is not to make the quantum evolution nonlinear. Instead, we \emph{embed} the nonlinear trajectory into a larger linear trajectory and then use standard linear tools \ts{7:00--7:55}. This is a representation problem (mathematics) before it is a circuit problem. Dilation, used for LCHS and Schr\"odingerization in the previous lecture, is the same idea of enlarging the space.
+
+%=====================================================================
+\section{Local versus global linearization}\label{sec:local}
+\ts{7:55--12:05}
+
+\paragraph{Local linearization fails.} The numerical analyst's first instinct is Newton-style Jacobian linearization, $f(u)\approx f(u^\ast)+J(u^\ast)(u-u^\ast)$. It is valid only in a small neighborhood and for a short time. Re-linearizing at the next step needs the current state $u^\ast$, which on a quantum computer means measuring the state in the middle of the algorithm. That costs about $n$ measurements and destroys the advantage. Mean-field and other local perturbative linearizations have the same problem.
+
+\paragraph{Global linearization.} We need an embedding valid along the whole trajectory, with no intermediate measurement:
+\begin{itemize}[nosep]
+  \item \textbf{Carleman embedding} (Carleman, 1932): lift with \emph{monomials} of $u$.
+  \item \textbf{Koopman embedding} (Koopman, 1931): lift with general nonlinear \emph{observables} $g(u)$.
+\end{itemize}
+Both are infinite-dimensional, so we need either an effective truncation or a finite-dimensional invariant subspace, and the truncation decides cost and success.
+
+\paragraph{Why Carleman is the baseline.} Carleman is a special case of Koopman, but it is more concrete:
+\begin{itemize}[nosep]
+  \item the nonlinear algebra is explicit, since everything is a monomial;
+  \item the initial data has tensor-power structure and is easy to prepare (\S\ref{sec:init});
+  \item the truncation error can be controlled directly;
+  \item post-selecting the first block recovers $u$.
+\end{itemize}
+
+\paragraph{The central picture} \ts{12:05--13:35}:
+\[
+  \dot u=f(u)
+  \;\xrightarrow{\text{lift}}\;
+  \dot y=\mathcal K y\ (\text{infinite, exact})
+  \;\xrightarrow{\text{truncate}}\;
+  \dot y_N=\mathcal K_N y_N\ (\text{finite})
+  \;\xrightarrow{P_1}\;
+  u\approx P_1 y_N .
+\]
+Mathematically $\mathcal K$ is infinite-dimensional. Algorithmically only $\mathcal K_N$ is used.
+
+%=====================================================================
+\section{The Carleman lift}\label{sec:lift}
+
+\subsection{Scalar example}
+\ts{13:35--17:20}
+Take the scalar quadratic ODE
+\begin{equation}\label{eq:scalar}
+  \dot s = a s + b s^2 .
+\end{equation}
+Define $y_k = s^k$ for $k\ge1$. By the chain rule,
+\begin{equation}\label{eq:scalar-lift}
+  \dot y_k = k s^{k-1}\dot s = k s^{k-1}(a s + b s^2) = k a\, y_k + k b\, y_{k+1}.
+\end{equation}
+The nonlinearity does not disappear. It becomes a \emph{coupling from degree $k+1$ down to degree $k$}: higher monomials drive lower ones, while each equation is linear in $y$.
+
+\emph{Example} \ts{16:08}: with $a=-1$, $b=1$,
+\[
+  \dot y_1=-y_1+y_2,\qquad \dot y_2=-2y_2+2y_3,\qquad \dot y_3=-3y_3+3y_4,\ \dots
+\]
+With $y_k(0)=s_0^k$, the infinite system $\dot y=\mathcal K y$ is an \emph{exact} embedding, and $s(t)=y_1(t)$ for all $t$. So $\mathcal K$ is upper bidiagonal with diagonal $(-1,-2,-3,\dots)$ and superdiagonal $(1,2,3,\dots)$.
+
+\subsection{Vector case and the Carleman matrix}
+\ts{17:45--22:45}
+For $u\in\R^n$ set $y_k=u^{\otimes k}\in\R^{n^k}$. The product rule gives
+\begin{equation}
+  \frac{d}{dt}u^{\otimes k}=\sum_{j=1}^{k} u^{\otimes(j-1)}\otimes \dot u\otimes u^{\otimes(k-j)} .
+\end{equation}
+Substituting \eqref{eq:quad}, each term changes the degree as follows:
+\begin{itemize}[nosep]
+  \item $F_1$ \emph{preserves} the degree $\Rightarrow$ diagonal blocks $A^k_k$;
+  \item $F_2$ \emph{raises} the degree by one $\Rightarrow$ superdiagonal blocks $A^k_{k+1}$;
+  \item $F_0$ \emph{lowers} the degree by one $\Rightarrow$ subdiagonal blocks $A^k_{k-1}$.
+\end{itemize}
+Hence a block-tridiagonal Carleman matrix,
+\begin{equation}\label{eq:carleman-matrix}
+  \frac{d}{dt}\begin{pmatrix}y_1\\y_2\\y_3\\\vdots\end{pmatrix}
+  =\begin{pmatrix}
+    A^1_1 & A^1_2 &       &        \\
+    A^2_1 & A^2_2 & A^2_3 &        \\
+          & A^3_2 & A^3_3 & \ddots \\
+          &       & \ddots& \ddots
+  \end{pmatrix}
+  \begin{pmatrix}y_1\\y_2\\y_3\\\vdots\end{pmatrix},
+\end{equation}
+which is block \emph{upper bidiagonal} when $F_0=0$. The blocks are tensor sums:
+\begin{align}
+  A^k_k &= \sum_{j=1}^{k} I^{\otimes(j-1)}\otimes F_1\otimes I^{\otimes(k-j)}, \\
+  A^k_{k+1} &= \sum_{j=1}^{k} I^{\otimes(j-1)}\otimes F_2\otimes I^{\otimes(k-j)}, \\
+  A^k_{k-1} &= \sum_{j=1}^{k} I^{\otimes(j-1)}\otimes F_0\otimes I^{\otimes(k-j)} .
+\end{align}
+For example, at degree 2, $\dot y_2=(F_1\otimes I+I\otimes F_1)\,y_2+(F_2\otimes I+I\otimes F_2)\,y_3$ (plus the $F_0$ term). This is the same tensor-sum structure as the $d$-dimensional Laplacian built from 1D Laplacians. Block $k$ has dimension $n^k$, and $A^k_{k+1}$ is rectangular, mapping $\R^{n^{k+1}}\to\R^{n^k}$.
+
+In the scalar example ($F_1=-1$, $F_2=1$) the diagonal is $-1,-2,-3,\dots$ and the superdiagonal is $1,2,3,\dots$ \ts{20:26}, matching \eqref{eq:scalar-lift}.
+
+\subsection{Interpretation: observables and Koopman}
+\ts{22:45--24:05}
+Block $y_1$ is the physical state. The higher blocks $y_k=u^{\otimes k}$ are observables that store all $k$-point nonlinear correlations of the same state. The infinite hierarchy is the Koopman evolution written in the monomial basis: for a Markov process the transition semigroup already acts linearly on observables. The infinite hierarchy is exact, and finite truncation is the approximation.
+
+\subsection{Structured initial data and the norm issue}\label{sec:init}
+\ts{24:05--26:20}
+The lifted initial state is $y(0)=(u_0,\,u_0^{\otimes2},\,\dots,\,u_0^{\otimes N})$. Given a preparation routine for $|u_0\rangle$, the lifted state costs $O(N)$ calls, so data loading is \emph{structured}.
+
+There is a catch with norms. Since $\norm{u_0^{\otimes k}}=\norm{u_0}^k$, the blocks shrink exponentially if $\norm{u_0}<1$ and grow exponentially if $\norm{u_0}>1$. The same holds along the trajectory, because $y_k(t)\approx u(t)^{\otimes k}$. Large solutions make post-selecting $y_1$ expensive (a measurement problem), so one must control $\max_t\norm{u(t)}$. For discretized PDEs the relevant norm is $\norm{\cdot}_\infty$ (\S\ref{sec:improve}).
+
+\begin{commentary}
+Rescaling $u\to u/\gamma$ changes $F_2\to\gamma F_2$ and $\norm{u_0}\to\norm{u_0}/\gamma$. The product $\norm{F_2}\norm{u_0}$, and hence $R$ (\S\ref{sec:conv}), is invariant, so rescaling fixes conditioning but not convergence. In our plasma problem $\norm{u_0}\sim10^{-5}$, so the higher blocks are tiny and the issue is the opposite: signal hides in small amplitudes, which hurts amplitude estimation.
+\end{commentary}
+
+%=====================================================================
+\section{Truncation and the error equation}\label{sec:trunc}
+\ts{26:20--31:30}
+Keep levels $1,\dots,N$ and drop $y_{N+1}$ from the equation for $y_N$. Writing $P_N$ for the projection onto the first $N$ blocks,
+\begin{equation}
+  \dot{\hat y}=\mathcal K_N \hat y,\qquad \mathcal K_N=P_N\mathcal K P_N,\qquad \hat y(0)=P_N y(0),
+\end{equation}
+and the approximation is $u(t)\approx P_1\hat y(t)=P_1e^{t\mathcal K_N}\hat y(0)$. The exact infinite system and the truncated one differ only through the \emph{tail}: the missing term $A^N_{N+1}y_{N+1}$ in the last block.
+
+\paragraph{Duhamel's principle.} The exact projected solution $P_N y$ satisfies
+\[
+  \tfrac{d}{dt}(P_N y)=\mathcal K_N(P_N y)+r_N(t),\qquad r_N(t)=\big(0,\dots,0,\,A^N_{N+1}y_{N+1}(t)\big),
+\]
+so the error $\eta_N=P_N y-\hat y$ obeys $\dot\eta_N=\mathcal K_N\eta_N+r_N$ with $\eta_N(0)=0$. Variation of constants gives
+\begin{equation}\label{eq:duhamel}
+  \eta_N(t)=\int_0^t e^{(t-s)\mathcal K_N}\,r_N(s)\,ds .
+\end{equation}
+The error is the residual from the tail, propagated and accumulated by the truncated evolution. Two things must be controlled:
+\begin{enumerate}[nosep]
+  \item the \textbf{tail}: $r_N\neq0$, and its size is $\norm{F_2}\,\norm{u}^{N+1}$-like;
+  \item the \textbf{propagator growth}: $\norm{e^{t\mathcal K_N}}$ must not blow up.
+\end{enumerate}
+
+%=====================================================================
+\section{Convergence: the condition \texorpdfstring{$R<1$}{R<1}}\label{sec:conv}
+
+\subsection{Stability of the lifted system via the log-norm}
+\ts{32:50--34:56}
+The logarithmic norm (the largest eigenvalue of the Hermitian part) is
+\begin{equation}
+  \mu_2(A)=\lambda_{\max}\!\Big(\tfrac{A+A^\dagger}{2}\Big),\qquad \norm{e^{tA}}_2\le e^{t\mu_2(A)} .
+\end{equation}
+If $\mu_2(F_1)<0$, the propagator decays exponentially. This passes to the tensor sums: $\mu_2(A^k_k)=k\,\mu_2(F_1)$, so higher blocks are \emph{more} damped. The same can be done with $\mu_\infty$, which for discretized PDEs is invariant under grid refinement (\S\ref{sec:improve}).
+
+\subsection{The nonlinearity ratio}
+\ts{34:56--38:55}
+Consider the homogeneous ($F_0=0$), purely dissipative case. Define
+\begin{equation}
+  \alpha:=-\mu_2(F_1)>0\quad(\text{dissipation}),\qquad
+  \beta:=\norm{F_2}\,\norm{u_0}\quad(\text{worst-case nonlinear strength}),
+\end{equation}
+\begin{equation}\label{eq:R}
+  \boxed{R:=\frac{\beta}{\alpha}=\frac{\norm{F_2}\,\norm{u_0}}{|\mu_2(F_1)|}}
+\end{equation}
+$R$ is dimensionless. The sufficient condition $R<1$ says that each step up in degree gains more dissipation than nonlinear growth. In the scalar case $\dot s=-s+s^2$ it reads $s_0<1$: dissipation beats growth. With forcing, the numerator also picks up an $\norm{F_0}$ term (Liu et al.\ 2021). $R<1$ is \emph{sufficient}, not necessary: since $\norm{F_2}$ bounds the worst possible interaction, $R\ge1$ does not mean every problem fails.
+
+\subsection{The geometric error bound}
+\ts{38:55--43:50}
+\begin{theorem}[Liu et al.\ 2021, informal]
+If $F_0=0$, $\mu_2(F_1)<0$ and $R<1$, then
+\begin{equation}\label{eq:bound}
+  \norm{u(t)-P_1\hat y_N(t)}\;\le\;C\,R^{N+1}
+\end{equation}
+uniformly in $t$, with $C$ depending on $\norm{u_0}$, $\norm{F_1}$, $\norm{F_2}$ (and time, in some versions; see the paper for exact constants).
+\end{theorem}
+\emph{Proof idea} \ts{40:27--41:56}. Under dissipation the truncated propagator contracts, so the time accumulation in \eqref{eq:duhamel} does not blow up. Apply Duhamel block by block, from block $N$ back down to block 1. Each step is one more nested time integral and contributes one factor of $\norm{F_2}\norm{u}/\alpha=R$. Unrolling $N$ nested integrals and summing the tails gives the factor $R^{N+1}$.
+
+\paragraph{Consequences.}
+\begin{itemize}[nosep]
+  \item To reach error $\epsilon$ you need $N=O\!\big(\log(1/\epsilon)/\log(1/R)\big)$: logarithmic in precision.
+  \item $N$ does \emph{not} depend on the dimension $n$, only on $F_1$, $F_2$ and $u_0$ through $R$.
+  \item As $R\to1$, $N\to\infty$: the bound is very sensitive near $R=1$.
+\end{itemize}
+
+\subsection{Finite-time convergence when \texorpdfstring{$R\ge1$}{R>=1}}
+\ts{43:50--45:20}
+For $R<1$ the bound is uniform in time. For $R\ge1$ one can still get time-dependent convergence on a finite interval. In the scalar example $\dot s=-s+s^2$ the exact solution is
+\[
+  s(t)=\frac{s_0e^{-t}}{1-s_0(1-e^{-t})},
+\]
+which blows up at $t^\ast=-\ln(1-1/s_0)$ when $s_0>1$. For $t<t^\ast$ the truncated lift still approximates $s$. Global convergence and finite-time convergence are different properties, with different quantum costs.
+
+\begin{commentary}[: Carleman truncation = perturbation series]
+\textbf{Proposition.} If $F_0=0$, then $P_1\hat y_N(t)$ equals the Taylor series of $u(t)$ in powers of $u_0$, truncated at degree $N$.
+
+\emph{Proof.} (i) $\mathcal K$ is block upper triangular, so every power $\mathcal K^m$ is too, and $(\mathcal K^m)_{ij}$ for $i,j\le N$ involves only blocks between $i$ and $j$. Therefore $P_Ne^{t\mathcal K}P_N=e^{t\mathcal K_N}$. (ii) $y_1(t)=\sum_k[e^{t\mathcal K}]_{1k}\,u_0^{\otimes k}$, and term $k$ is homogeneous of degree $k$ in $u_0$. (iii) Truncation keeps exactly $k\le N$. $\square$
+
+\textbf{Scalar check.} With $\dot u=-\nu u+au^2$ and $R=au_0/\nu$, set $q(t)=R(1-e^{-\nu t})$. Then
+$u=u_0e^{-\nu t}\sum_{m\ge0}q^m$, and the truncation error is the geometric tail
+\[
+  u-P_1\hat y_N=u_0e^{-\nu t}\,\frac{q^N}{1-q},
+\]
+the exact version of \eqref{eq:bound}. Our Stage~0 run (Fig.~\ref{fig:stage0}) shows error ratios between successive $N$ creeping up to $R$ (0.27 at $R=0.3$, 0.64 at $R=0.7$, 0.90 at $R=0.95$).
+
+\textbf{Why it matters.} Carleman and textbook perturbation theory are the same expansion, so they converge in the same regime. A quantum advantage cannot come from ``handling nonlinearity better''. It can only come from the cost of computing each order: about $N\times$ a linear solve classically, versus polylog$(n)$ per order on a quantum computer. The relevant classical rival is therefore a fast or compressed linear solver, for example a low-rank or tensor-train one.
+\end{commentary}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{fig-carleman-scalar.png}
+  \caption{Stage 0 (our computation, not from the lecture). $\dot u=-\nu u+au^2$ with $\nu=a=1$, $t\in[0,5]$. Left: maximum relative error of the level-$K$ truncation against $K$; geometric decay for $R<1$, none for $R=1.2$. Right: at $R=0.95$ even $K=10$ is visibly off.}
+  \label{fig:stage0}
+\end{figure}
+
+%=====================================================================
+\section{The quantum algorithm}\label{sec:algo}
+\ts{45:20--49:40}
+
+\paragraph{Resources.} The truncated lift has dimension $\sum_{k\le N}n^k=O(n^N)$, but it needs only $O(N\log n)$ qubits: one register for the degree $k$ and $N$ registers of $\log n$ qubits for the tensor factors. Since $N=O(\log 1/\epsilon)$, the qubit count is modest.
+
+\paragraph{Block encoding.} The tensor-sum structure makes $\mathcal K_N$ easy to block-encode from block encodings of $F_1$ and $F_2$ (and $F_0$). The normalization grows only mildly, roughly with $N$.
+
+\paragraph{Two layers.}
+\begin{enumerate}[nosep]
+  \item Carleman embedding and truncation.
+  \item Any quantum linear-ODE solver on the result. Options include a history-state quantum linear system solve with forward Euler (the 2021 baseline, first-order accurate), truncated Taylor series for higher order, time-marching to boost success probability, LCHS, Schr\"odingerization, and spectral methods.
+\end{enumerate}
+
+\paragraph{Forward-Euler history state.} With time step $h$ and $m$ steps, the 2021 paper solves one big linear system for all time steps at once:
+\[
+  \hat y^{(j+1)}-(I+h\mathcal K_N)\,\hat y^{(j)}=0,\qquad j=0,\dots,m-1,
+\]
+with $\hat y^{(0)}$ given. One solve returns the whole trajectory in superposition, $\sum_j|j\rangle|\hat y^{(j)}\rangle$. Padding with idle steps after $T$ raises the probability of measuring the final time.
+
+\begin{commentary}[: link to our project]
+This history-state system is exactly what Stages 1--2 of our project build and hand to VQLS. As $R\to1$, $N$ has to grow and the system's conditioning gets worse, which is the trainability question the repository asks.
+\end{commentary}
+
+\paragraph{Assumptions for an end-to-end speedup} \ts{48:34--49:34}:
+\begin{enumerate}[nosep]
+  \item Carleman convergence ($R<1$, or a refined condition), so $N=O(\log 1/\epsilon)$, independent of $n$;
+  \item sparse or structured block-encoding access to $F_0$, $F_1$, $F_2$;
+  \item a stable, controllable lifted propagator $e^{t\mathcal K_N}$;
+  \item efficient preparation of $|u_0\rangle$;
+  \item an output that is a state or a low-dimensional observable.
+\end{enumerate}
+
+%=====================================================================
+\section{Improvements since 2021}\label{sec:improve}
+\ts{49:40--1:05:56}
+The speaker's summary table, in the order presented. Some citations below were only partly audible in the recording and are marked \emph{(to confirm)}.
+
+\begin{enumerate}[label=\textbf{\arabic*.},leftmargin=*]
+\item \textbf{Higher order in time and space} \ts{51:39}. Replace forward Euler with truncated Taylor or spectral time integration, and use high-order finite differences or spectral methods in space. This gives near-linear dependence on $T$, polylog dependence on $1/\epsilon$, and fewer degrees of freedom.
+
+\item \textbf{$\ell_\infty$ instead of $\ell_2$} \ts{52:07; Q\&A 54:06--55:09}. For a discretized PDE with $L$ grid points, $\norm{u}_2\le\sqrt L\,\norm{u}_\infty$. In $d$ dimensions $L=n^d$, so an $\ell_2$ bound can be exponentially (in $d$) worse than an $\ell_\infty$ bound, while $\norm{\cdot}_\infty$ of a sampled continuous function is grid-independent. Hence convergence analysis in $\mu_\infty$ and $\norm{\cdot}_\infty$ is what makes discretized PDEs, such as reaction--diffusion, tractable (Liu, An, Fang, Wang, Low, Jordan, 2023).
+
+\item \textbf{Non-normal and non-diagonalizable $F_1$} \ts{53:04--53:58, 55:23}. Diagonalizing $F_1=V\Lambda V^{-1}$ costs a factor $\kappa(V)$, which can be large. Log-norm and other matrix-exponential bounds avoid it. The Carleman matrix is block upper triangular, which suits Jordan-block bounds.
+
+\item \textbf{Lyapunov transformation} \ts{55:59--56:55}. If the linear part admits a quadratic Lyapunov function $V(u)=u^\top Pu$ with $P\succ0$, change variables to $\tilde u=P^{1/2}u$. In the $P$-norm an unstable-looking system becomes dissipative, and the convergence analysis is redone with $R$ measured in that norm.
+
+\item \textbf{Conservation laws} \ts{57:01--58:00}. Many physical systems are not dissipative but conserve energy, mass or other invariants. These can bound the lifted solution. There is also a related bosonic (creation/annihilation operator) representation of the monomial lift.
+
+\item \textbf{Beyond dissipation: non-resonance} \ts{58:00--59:00}. When $F_1$ is not dissipative, for example a dispersive system, a non-resonance condition, i.e.\ a minimal gap between sums of eigenvalues, can control the denominators and give bounded Carleman trajectories (Wu, Wang, Li, arXiv:2405.12714).
+
+\item \textbf{Shifting the expansion point} \ts{59:00--59:56}. Substitute $u=s+w$ for a reference state $s$. This changes $F_0$, $F_1$ and $F_2$, and a good choice of $s$ can give a smaller effective $R$, enlarging the convergent regime.
+
+\item \textbf{Koopman with non-polynomial bases} \ts{59:56--1:00:50}. For non-polynomial nonlinearities, for example oscillatory ones, lift with a Fourier or other observable basis. Convergence can also be connected to physical parameters, such as a Reynolds-number dependence.
+
+\item \textbf{Weakly nonlinear plasma} \ts{1:00:50--1:01:54}. A very recent paper (Berntson, Jennings, Lostaglio, Parker, arXiv:2607.14308) applies Carleman to the electrostatic Vlasov equation, with a Fourier basis in $x$ and a Hermite basis in $v$, and builds an end-to-end algorithm for the space--time-averaged kinetic energy.
+
+\item \textbf{Carleman lattice Boltzmann} \ts{1:02:00--1:05:46}. The LBM collision term is quadratic in the populations, while streaming is linear. Carleman-linearizing the collision term gives a lifted system whose diagonal is related to streaming and whose off-diagonal blocks come from collisions. Theoretical and numerical evidence shows better behavior than Carleman applied to Navier--Stokes directly, with moderate Reynolds numbers of about 10--100 handled numerically. There is no theory for turbulence yet (Itani and Succi; Sanavio and Succi; Li et al.\ 2023).
+\end{enumerate}
+
+\begin{commentary}[: what these mean for the plasma map]
+\begin{itemize}[nosep]
+  \item Item 4 is the trick that rescues Vlasov. The plain $\mu_2(F_1)$ is not negative because energy sloshes between particles and field, which is why an earlier analysis (Vaszary et al.\ 2024) was negative. The 2026 paper uses the plasma \emph{free energy} as $P$.
+  \item Item 7 suggests a method idea: shift around the slowly evolving $k=0$ (quasilinear) background.
+  \item The proposition in \S\ref{sec:conv} suggests another: a \emph{hybrid split} that computes the cheap low orders classically and uses the quantum solver only for the expensive linear solves.
+\end{itemize}
+\end{commentary}
+
+%=====================================================================
+\section{Take-home messages}
+\ts{1:05:56--1:06:51}
+\begin{enumerate}[nosep]
+  \item Nonlinearity is fundamentally hard for (linear) quantum mechanics.
+  \item Carleman embedding plus truncation reduces a nonlinear ODE to a finite linear one.
+  \item Convergence analysis is delicate and problem-specific. $R<1$ is the baseline sufficient condition.
+  \item Any quantum linear-ODE solver can then be used on the truncated system.
+  \item Recent improvements widen the convergent regime and improve complexity.
+  \item Carleman plus lattice Boltzmann is currently popular for quantum computational fluid dynamics.
+\end{enumerate}
+
+%=====================================================================
+\section*{References}
+\begin{enumerate}[label={[\arabic*]},nosep,leftmargin=*]
+\item T.~Carleman, ``Application de la th\'eorie des \'equations int\'egrales lin\'eaires aux syst\`emes d'\'equations diff\'erentielles non lin\'eaires,'' \emph{Acta Math.} 59 (1932).
+\item B.~O.~Koopman, ``Hamiltonian systems and transformation in Hilbert space,'' \emph{PNAS} 17 (1931).
+\item J.-P.~Liu, H.~\O.~Kolden, H.~K.~Krovi, N.~F.~Loureiro, K.~Trivisa, A.~M.~Childs, ``Efficient quantum algorithm for dissipative nonlinear differential equations,'' \emph{PNAS} 118 (2021), arXiv:2011.03185.
+\item J.-P.~Liu, D.~An, D.~Fang, J.~Wang, G.~H.~Low, S.~Jordan, ``Efficient quantum algorithm for nonlinear reaction--diffusion equations and energy estimation,'' \emph{Commun.\ Math.\ Phys.} (2023), arXiv:2205.01141.
+\item D.~Berntson, D.~Jennings, M.~Lostaglio, J.~Parker, ``An end-to-end quantum algorithm for weakly nonlinear plasma physics with superquadratic speedup,'' arXiv:2607.14308 (2026).
+\item M.~Vaszary, A.~Datta, T.~Goffrey, B.~Appelbe, arXiv:2411.19310 (2024).
+\item X.~Li, X.~Yin, N.~Wiebe, J.~Chun, G.~K.~Schenter, M.~S.~Cheung, J.~M\"ulmenst\"adt, ``Potential quantum advantage for simulation of fluid dynamics,'' arXiv:2303.16550 (2023).
+\item W.~Itani, S.~Succi, ``Analysis of Carleman linearization of lattice Boltzmann,'' \emph{Fluids} 7 (2022).
+\item H.-C.~Wu, J.~Wang, X.~Li, ``Quantum algorithms for nonlinear dynamics: revisiting Carleman linearization with no dissipative conditions,'' arXiv:2405.12714 (2024).
+\item I.~Joseph, ``Koopman--von Neumann approach to quantum simulation of nonlinear classical dynamics,'' \emph{Phys.\ Rev.\ Research} 2 (2020).
+\end{enumerate}
+
+\end{document}
