@@ -1,0 +1,178 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,bm,mathtools,booktabs}
+\usepackage{xcolor,hyperref,enumitem}
+\usepackage[most]{tcolorbox}
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black}
+\newtcolorbox{cfd}{colback=blue!4,colframe=blue!50!black,fonttitle=\bfseries,title=In CFD terms}
+\newtcolorbox{keep}{colback=green!5,colframe=green!40!black,fonttitle=\bfseries,title=What to carry into the Carleman lecture}
+\newcommand{\ket}[1]{|#1\rangle}
+\newcommand{\norm}[1]{\left\lVert #1\right\rVert}
+\newcommand{\R}{\mathbb{R}}
+
+\title{Lecture 0: Linear ODEs on a Quantum Computer\\[2pt]
+\large A primer for the Carleman lecture, written for a CFD reader}
+\author{Juan P.\ Roldan, drafted with Claude}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\noindent\textbf{Purpose.} The Carleman lecture assumes an earlier lecture on solving \emph{linear} ODEs with quantum algorithms. This primer covers that background, using what you already know from implicit solvers, conditioning and model reduction. Each section ends with the one idea to carry forward. Nothing here needs circuit details.
+
+%=====================================================================
+\section{What a quantum computer stores}
+
+A register of $q$ qubits holds a vector of $N=2^q$ complex numbers, the \emph{amplitudes}:
+\[
+  \ket{\psi}=\sum_{j=0}^{N-1}\psi_j\ket{j},\qquad \sum_j|\psi_j|^2=1 .
+\]
+So a solution vector $u\in\R^N$ is stored as the \emph{normalized} state $\ket{u}=u/\norm{u}$ on $\log_2N$ qubits. For example, $10^{11}$ unknowns fit on 37 qubits. That exponential compression is the whole appeal. It comes with three catches, and every cost in the lecture comes from one of them.
+
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{Loading.} Preparing $\ket{u_0}$ for an arbitrary $u_0$ costs about $N$ operations, which wipes out the compression. It is cheap only for structured data: a single Fourier mode, a Gaussian, a product state.
+  \item \textbf{Evolving.} Operations are \emph{unitary} matrices $U$ ($U^\dagger U=I$). They rotate the vector and never change its length. They are also linear.
+  \item \textbf{Reading.} You cannot read the amplitudes. A measurement returns index $j$ with probability $|\psi_j|^2$ and destroys the state. You can estimate a few numbers, such as an expectation value $\langle\psi|O|\psi\rangle$ or an overlap, by repeating the whole computation many times.
+\end{enumerate}
+
+\begin{cfd}
+Think of a solver that keeps the full field in memory at exponentially low cost, but only lets you query a handful of integrated outputs (a drag coefficient, an average energy), each time you rerun the simulation from scratch. You never see the field itself.
+\end{cfd}
+
+\begin{keep}
+Output must be a \emph{few numbers}, not the field. Loading must be \emph{structured}. The norm of the stored vector is always 1, so any physical growth or decay has to be tracked separately.
+\end{keep}
+
+%=====================================================================
+\section{The standard pipeline}
+
+Every algorithm in the workshop has the same three stages, and the lecture's slide at 3:27 is this picture:
+\[
+  \underbrace{\ket{0}\to\ket{u_0}}_{\text{state preparation}}
+  \;\longrightarrow\;
+  \underbrace{\ket{u_0}\to\ket{u(T)}}_{\text{linear quantum routine}}
+  \;\longrightarrow\;
+  \underbrace{\langle u(T)|O|u(T)\rangle}_{\text{measurement}} .
+\]
+The total cost is the sum of the three. A claimed ``exponential speedup'' in the middle stage is real only if the other two are also cheap. That is why loading and readout appear in every serious cost analysis.
+
+%=====================================================================
+\section{Easy case: unitary evolution (Hamiltonian simulation)}
+
+Consider
+\[
+  \dot u=-iHu,\qquad H=H^\dagger .
+\]
+The solution $u(T)=e^{-iHT}u_0$ is unitary, so the norm is conserved and a quantum computer can apply it directly. This is \textbf{Hamiltonian simulation}, the native task of quantum computers. For sparse $H$ the best methods cost about
+\[
+  O\big(\norm{H}T+\log(1/\epsilon)\big)
+\]
+operations, up to sparsity factors. The cost depends only on $\log N$ through each operation.
+
+\begin{cfd}
+Conservative, non-dissipative dynamics: linear advection, the wave equation, ideal MHD waves. $\norm{H}T$ plays the role of the number of CFL-limited time steps, $T/\Delta t_{\text{CFL}}\sim\lambda_{\max}T$. Refine the grid and $\norm{H}$ grows, exactly like the stiffness of an explicit scheme.
+\end{cfd}
+
+%=====================================================================
+\section{Hard case: dissipation (non-unitary evolution)}
+
+Physics usually has damping: viscosity, collisions (Krook), diffusion. For
+\[
+  \dot u=Au,\qquad A\neq-A^\dagger,
+\]
+$e^{AT}$ shrinks vectors, and a shrinking map cannot be unitary. There are three standard ways around this, and the lecture mentions all three at 2:41.
+
+\subsection{Block encoding: hide a matrix inside a bigger unitary}
+If $\norm{A}\le\alpha$, you can find a unitary $U$, on one or more extra (ancilla) qubits, whose top-left block is $A/\alpha$:
+\[
+  U=\begin{pmatrix}A/\alpha & \ast\\ \ast & \ast\end{pmatrix}.
+\]
+Apply $U$ to $\ket{0}_{\text{anc}}\ket{\psi}$ and measure the ancilla. With probability $\norm{A\psi}^2/\alpha^2$ you get 0, and the system is left in $A\ket{\psi}/\norm{A\psi}$. This is \textbf{post-selection}: keep the run only if the ancilla reads 0.
+
+\emph{Check it yourself (two lines).} For Hermitian $A$ with $\norm{A}\le1$,
+\[
+  U=\begin{pmatrix}A & \sqrt{I-A^2}\\ \sqrt{I-A^2} & -A\end{pmatrix}
+\]
+is unitary: multiply $U^\dagger U$ out and use the fact that $A$ commutes with $\sqrt{I-A^2}$. This is the ``dilation'' or ``embedding'' the lecture mentions at 7:46. The non-unitary map lives inside a bigger unitary one.
+
+\begin{cfd}
+The price is the normalization $\alpha$, and it shows up everywhere. In the Carleman lecture, ``the normalization grows only mildly'' (46:46) is a statement about $\alpha$ for the Carleman matrix. Post-selection is rejection sampling: a small success probability means many repeated runs.
+\end{cfd}
+
+\subsection{History states: solve all time steps at once}
+Discretize time (forward Euler shown; higher order works the same way) and write every step as one big linear system:
+\[
+  \begin{pmatrix}
+    I & & & \\
+    -(I+hA) & I & & \\
+     & \ddots & \ddots & \\
+     & & -(I+hA) & I
+  \end{pmatrix}
+  \begin{pmatrix}u^{(0)}\\u^{(1)}\\\vdots\\u^{(m)}\end{pmatrix}
+  =\begin{pmatrix}u_0\\0\\\vdots\\0\end{pmatrix}.
+\]
+Solve it with a \textbf{quantum linear system algorithm} (QLSA; HHL in 2009, now near-optimal). The output is the \emph{history state}
+\[
+  \ket{\Psi}\propto\sum_{j=0}^{m}\ket{j}\otimes u^{(j)},
+\]
+the whole trajectory in superposition. A modern QLSA costs about $O(\kappa\log(1/\epsilon))$ applications of the block-encoded matrix, where $\kappa$ is the condition number.
+
+\begin{cfd}
+This is the all-at-once space--time (parallel-in-time) system. You've seen it in implicit solvers, just never solved for every step at once. Its condition number $\kappa$ grows with the number of steps $m$ and with stiffness, just as the conditioning of an implicit system worsens with $\Delta t\,\lambda_{\max}$.
+
+This is the system our repository builds with Carleman blocks and hands to VQLS (Stages 1--2). VQLS is a \emph{variational} QLSA: a trained circuit instead of HHL.
+\end{cfd}
+
+\subsection{LCHS and Schr\"odingerization}
+These are newer tricks that write the non-unitary $e^{AT}$ as a weighted \emph{combination} of unitary Hamiltonian simulations (LCHS), or as a unitary evolution in one extra dimension (Schr\"odingerization). You only need the names for now: they are alternative ``linear quantum routines'' for the middle stage of the pipeline.
+
+%=====================================================================
+\section{The two hidden costs of dissipation}
+
+\paragraph{Norm decay.} The state is always normalized, but the physics is not. If the solution decays, $\norm{u(T)}\ll\norm{u_0}$, then the final-time part of the history state carries a tiny share of the amplitude. The probability of landing on it scales like $\norm{u(T)}^2/\max_t\norm{u(t)}^2$. Repeating to fix this costs about $\norm{u_0}/\norm{u(T)}$ extra runs with amplitude amplification. The usual fix is to pad with idle steps after $T$, and the lecture mentions ``time marching'' to enhance probabilities (47:26).
+
+\paragraph{Absolute precision.} Readout gives an \emph{additive} error $\epsilon$. Plain sampling needs about $1/\epsilon^2$ runs, and \textbf{amplitude estimation} (a Grover-type trick) cuts this to about $1/\epsilon$. If the quantity you want is itself tiny, $\epsilon$ must be tinier still.
+
+\begin{cfd}
+For our plasma project both costs bite. Krook damping makes everything decay, and the target, the averaged kinetic energy, is second order in a $10^{-5}$ amplitude. Keep this in mind when we audit the 2026 paper's cost formula.
+\end{cfd}
+
+%=====================================================================
+\section{The cost parameters, in one table}
+
+The lecture says at 2:55 that for linear ODEs ``the hard parameters are visible''. Here they are.
+
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Parameter & Quantum meaning & CFD analogue \\
+\midrule
+$N$ (dimension) & enters only as $\log N$ qubits & grid size \\
+$s$ (sparsity) & nonzeros per row; cost of block encoding & stencil width \\
+$\norm{A}T$ (or $\alpha T$) & number of ``elementary'' evolution steps & CFL number $\times$ steps \\
+$\kappa$ & condition number of the history system & stiffness / conditioning \\
+$\epsilon$ & additive output precision & tolerance on the output \\
+$\norm{u(T)}/\norm{u_0}$ & decay penalty on success probability & (no analogue: the field is normalized) \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{keep}
+\begin{enumerate}[nosep,leftmargin=*]
+  \item Quantum evolution is linear and norm-preserving.
+  \item Dissipation is handled by embedding (block encoding) or by an all-at-once linear solve (history state).
+  \item The costs are $\alpha T$, $\kappa$, $1/\epsilon$, and the decay penalty.
+\end{enumerate}
+The Carleman lecture starts here. It asks how to get \emph{nonlinear} dynamics into this linear machine, and Carleman's answer is to make the system linear but much bigger, then feed it to any of the routines above (46:53--47:46).
+\end{keep}
+
+%=====================================================================
+\section*{Where to go deeper (optional)}
+\begin{itemize}[nosep,leftmargin=*]
+  \item IBM Quantum Learning, \emph{Basics of quantum information} (J.~Watrous), units 1--3: qubits, unitaries, measurement. This is the background for \S1.
+  \item A.~W.~Harrow, A.~Hassidim, S.~Lloyd, ``Quantum algorithm for linear systems of equations,'' \emph{PRL} 103 (2009): the original QLSA.
+  \item D.~W.~Berry, ``High-order quantum algorithm for solving linear differential equations,'' \emph{J.\ Phys.\ A} 47 (2014): history states.
+  \item C.~Bravo-Prieto \emph{et al.}, ``Variational quantum linear solver,'' \emph{Quantum} 7, 1188 (2023): the solver our project uses.
+\end{itemize}
+
+\end{document}
