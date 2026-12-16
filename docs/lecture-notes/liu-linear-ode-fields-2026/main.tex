@@ -1,0 +1,343 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,amsthm,bm,mathtools,booktabs}
+\usepackage{graphicx,xcolor,hyperref,enumitem}
+\usepackage[most]{tcolorbox}
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black}
+\newtcolorbox{commentary}[1][]{colback=yellow!6,colframe=orange!60!black,fonttitle=\bfseries,title=Commentary (not from the lecture)#1}
+\newtcolorbox{cfd}{colback=blue!4,colframe=blue!50!black,fonttitle=\bfseries,title=In CFD terms}
+\newcommand{\ts}[1]{\textcolor{gray}{\small[#1]}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\C}{\mathbb{C}}
+\newcommand{\ket}[1]{|#1\rangle}
+\newcommand{\norm}[1]{\left\lVert #1\right\rVert}
+
+\title{Notes on ``Evolution-Based Quantum Algorithms for Linear Differential Equations''\\[2pt]
+\large Fields Institute, Workshop on Quantum Algorithms for Differential Equations (July 2026)}
+\author{Study notes by Juan P.\ Roldan, drafted with Claude\thanks{Prepared from the lecture's auto-generated transcript. The speaker is Jin-Peng Liu (Tsinghua University), as introduced in the recording. These are personal study notes, not an official transcript. Errors are ours. Gray tags such as \ts{20:14} are video timestamps. Yellow boxes are our commentary. Sign conventions follow the cited papers where the transcript is ambiguous.}}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This is the lecture that comes \emph{before} the Carleman lecture. It surveys quantum algorithms for linear ODEs $\dot u=Au$, $u(0)=u_0$, where $A$ is not anti-Hermitian, so the evolution $e^{At}$ is not unitary. There are three families of method: (i) \textbf{linear-system based} (QLSA), which solves for the whole history at once; (ii) \textbf{direct evolution}, which approximates $e^{At}$ by truncated Taylor/Dyson series or QSVT polynomials, with time marching for long times; (iii) \textbf{unitary representations}, which write $e^{At}$ through Hamiltonian simulations: LCHS (a weighted sum of them) or Schr\"odingerization (one Hamiltonian simulation in a dilated space). Moment matching unifies (iii). Each family has its own cost-controlling parameter, summarized in Table~\ref{tab:summary}, the speaker's ``most important page''. Read the 4-page Lecture~0 primer first if the pipeline, block encodings or history states are unfamiliar.
+\end{abstract}
+
+\tableofcontents
+
+%=====================================================================
+\section{Goals and setup}
+\ts{0:49--7:14}
+
+\paragraph{The problem.} We want to solve
+\begin{equation}\label{eq:lode}
+  \dot u(t)=A(t)\,u(t)+b(t),\qquad u(0)=u_0\in\C^N,
+\end{equation}
+and output a quantum state $\ket{u(T)}=u(T)/\norm{u(T)}$, or an observable of it. For constant $A$ and $b=0$, $u(t)=e^{At}u_0$. Knowing this formula is not the point: the question is what it \emph{costs} to apply $e^{At}$ on a quantum computer, and which properties of $A$ drive that cost.
+
+\paragraph{Where $A$ comes from.} Mostly from semi-discretized PDEs (method of lines) \ts{6:08}: $\partial_tu=\mathcal Lu$ becomes $\dot u=Au$ with $A$ a discrete Laplacian, an advection matrix, and so on. The dimension $N$ can be exponentially large (high-dimensional PDEs, fine grids), but $A$ is usually sparse and structured, so it can be accessed efficiently.
+
+\paragraph{Learning goals} \ts{2:40}:
+\begin{enumerate}[nosep]
+  \item tell apart the QLSA route and the evolution route, and see where non-unitarity enters;
+  \item count costs in terms of $\norm{A}$, $T$, the amplification and success probabilities, and the number of measurements;
+  \item understand the two advanced methods, LCHS and Schr\"odingerization, and how they relate.
+\end{enumerate}
+
+%=====================================================================
+\section{What ``solving an ODE on a quantum computer'' means}
+\ts{7:14--10:49}
+
+\paragraph{Output.} The usual target is the state $\ket{u(T)}$. A state is \emph{not} the same deliverable as a classical vector, so a fair comparison with a classical solver should use a \textbf{quantity of interest}, such as an observable $\langle u(T)|O|u(T)\rangle$ or one physical quantity \ts{8:10--8:58}. Readout is the sensitive part: preparing a state is usually easier than measuring all its amplitudes, so a speedup claim must say exactly what is output.
+
+\paragraph{Input.} Assume an oracle $U_0$ with $U_0\ket0=\ket{u_0}$, and count its uses separately as the \emph{state-preparation cost} \ts{9:07}.
+
+\paragraph{The difference from Hamiltonian simulation} \ts{9:38--10:42}. Split any $A$ into Hermitian and anti-Hermitian parts (the Cartesian decomposition):
+\begin{equation}\label{eq:cartesian}
+  A=H_1+iH_2,\qquad H_1=\tfrac{A+A^\dagger}{2},\quad H_2=\tfrac{A-A^\dagger}{2i},\qquad H_1,H_2\text{ Hermitian}.
+\end{equation}
+The $iH_2$ part generates unitary evolution. The $H_1$ part causes growth ($H_1$ has positive eigenvalues) or dissipation ($H_1\preceq0$). The whole lecture is about handling $H_1\neq0$, through dilation, polynomial approximation and related tricks.
+
+\begin{cfd}
+$H_2$ is the conservative part (advection, waves) and $H_1$ is the dissipative part (diffusion, damping, Krook collisions). Writing $A=H_1+iH_2$ is like splitting a flux Jacobian into its skew and symmetric parts in an energy-stability analysis.
+\end{cfd}
+
+%=====================================================================
+\section{Overview: three algorithmic routes}
+\ts{10:49--13:52}
+
+\begin{enumerate}[leftmargin=*]
+  \item \textbf{QLSA based.} Encode the whole time-discretized problem as one global linear system $\mathbf Bx=\mathbf b$ and solve it with a quantum linear system algorithm. This also handles boundary-value problems. The output is the \emph{history state}, from which the final time must be post-selected.
+  \item \textbf{Direct evolution.} Approximate the propagator $e^{At}$ locally (short steps) or globally. This is a straightforward construction and fits sequential output $u(t_1),u(t_2),\dots$.
+  \item \textbf{Unitary representations} (LCHS, Schr\"odingerization). Rewrite $e^{At}$ in terms of genuine Hamiltonian simulations $e^{-iHt}$, then use the best Hamiltonian simulation algorithms.
+\end{enumerate}
+No route is always best. The choice is problem specific.
+
+%=====================================================================
+\section{Route 1: QLSA-based methods (review)}
+\ts{13:52--18:07}
+
+A QLSA takes a block encoding of $\mathbf B$ and a preparation of $\ket{\mathbf b}$ and outputs $\ket{\mathbf B^{-1}\mathbf b}$. Modern QLSAs use QSVT: they block-encode a polynomial approximating $1/x$ on $[1/\kappa,1]$. The cost is
+\[
+  O\big(\kappa\log(1/\epsilon)\big)\ \text{queries to the block encoding of }\mathbf B,
+\]
+which is optimal: linear in the condition number $\kappa$ and logarithmic in $1/\epsilon$.
+
+\paragraph{ODEs as linear systems.} With forward Euler, $u^{(j+1)}=(I+hA)u^{(j)}$, the global system is block lower bidiagonal:
+\begin{equation}\label{eq:euler-system}
+  \begin{pmatrix}
+    I &&&\\ -(I+hA) & I &&\\ & \ddots & \ddots &\\ && -(I+hA) & I
+  \end{pmatrix}
+  \begin{pmatrix}u^{(0)}\\u^{(1)}\\\vdots\\u^{(m)}\end{pmatrix}
+  =\begin{pmatrix}u_0\\0\\\vdots\\0\end{pmatrix},
+\end{equation}
+and the solution is the history state $\propto\sum_j\ket j\otimes u^{(j)}$. A time-evolution problem has become a structured inverse problem.
+
+\paragraph{The two prices.}
+\begin{enumerate}[nosep]
+  \item the \textbf{global condition number} $\kappa$ of $\mathbf B$, which grows with the number of steps and the stiffness;
+  \item \textbf{post-selection} of the final time. If $\norm{u(t)}$ decays, the final block carries little amplitude. The fix is to repeat the final state over extra idle steps.
+\end{enumerate}
+
+\paragraph{QLSA versus evolution} \ts{17:07--18:00}:
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+ & QLSA based & Evolution based\\
+\midrule
+fits & global problems & local / continued evolution\\
+does & inverts a large system & approximates the propagator\\
+natural output & history state & terminal state\\
+must control & global $\kappa$ & stability of $e^{At}$, approximation error\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{commentary}[: our project lives here]
+Our repository takes route 1. The Carleman history system has the form \eqref{eq:euler-system}, with $A$ replaced by the Carleman matrix, and VQLS (a \emph{variational} QLSA) stands in for the QSVT-based solver. Its trainability as $R\to1$ is tied to the growth of $\kappa$. The 2026 plasma paper also uses route 1 (Taylor-series history state plus a QLSA).
+\end{commentary}
+
+%=====================================================================
+\section{Common quantum primitives}
+\ts{18:07--20:14}
+
+\paragraph{LCU (linear combination of unitaries).} To block-encode $\sum_j c_jU_j$ ($c_j>0$): a PREPARE circuit loads $\sum_j\sqrt{c_j/\alpha}\ket j$ on an ancilla, SELECT applies $U_j$ controlled on $\ket j$, and then PREPARE$^\dagger$ is applied. The result is a block encoding with normalization $\alpha=\sum_j|c_j|$, the \textbf{1-norm of the coefficients}. A large $\alpha$ means a small success probability.
+
+\paragraph{Hamiltonian simulation} is the universal subroutine: given Hermitian $H$, apply $e^{-iHt}$ to precision $\epsilon$. The design principle of every evolution method is to \emph{represent the non-unitary propagator using the best available Hamiltonian simulation}.
+
+\paragraph{QSVT.} Given a block encoding of $A$, QSVT implements polynomials of its \emph{singular values}. For Hermitian (or normal) $A$ these coincide with polynomials of the eigenvalues. For non-normal $A$, $e^{At}$ is an \emph{eigenvalue} transformation, not a singular-value one, so plain QSVT does not apply \ts{19:51--20:05}.
+
+%=====================================================================
+\section{Route 2a: truncated Taylor and Dyson series}
+\ts{20:14--26:47}
+
+\paragraph{Taylor.} For constant $A$,
+\begin{equation}
+  e^{At}\approx\sum_{k=0}^{K}\frac{(At)^k}{k!},
+\end{equation}
+which converges quickly only while $\norm{A}t\le\Lambda$ for some moderate $\Lambda$. Each power $A^k$ can be block-encoded, either by multiplying block encodings or, if $A$ is a linear combination of Paulis or Hermitian terms, directly with LCU. The prefactor grows exponentially in $t$, so Taylor-plus-LCU suits \textbf{short times} only \ts{22:40--23:05}. For diagonalizable $A=V\Lambda V^{-1}$, bounds pick up the condition number $\kappa(V)$.
+
+\paragraph{Getting to long times} \ts{23:34--24:22}. There are two options:
+\begin{enumerate}[nosep]
+  \item \textbf{time marching} (\S\ref{sec:marching});
+  \item \textbf{back to a QLSA}: put many short Taylor steps into a global history system, as in Berry--Childs--Ostrander--Wang (2017). This works for general matrices.
+\end{enumerate}
+
+\paragraph{Dyson.} For time-dependent $A(t)$ that does not commute with itself at different times, use the truncated \emph{Dyson} series for the time-ordered exponential,
+\[
+  \mathcal T e^{\int_0^tA(s)ds}=\sum_{k=0}^{K}\int_{0\le s_1\le\dots\le s_k\le t}A(s_k)\cdots A(s_1)\,ds_1\cdots ds_k,
+\]
+again valid on short intervals. The analysis needs only integrability or bounded variation of $A(t)$, not smoothness \ts{25:38}. Each Dyson term is reduced to an LCU, and long times again go through time marching or a QLSA.
+
+%=====================================================================
+\section{Route 2b: QSVT for matrix exponentials}
+\ts{26:47--34:55}
+
+When $A$ is normal, $e^{At}$ is an eigenvalue function and QSVT applies directly:
+\begin{itemize}[nosep]
+  \item anti-Hermitian $A$: Hamiltonian simulation;
+  \item Hermitian $A$ (heat or diffusion equation, imaginary-time Schr\"odinger, parabolic PDEs): a real spectrum, so approximate $e^{\lambda t}$ by a polynomial on an interval;
+  \item general normal $A$: polynomial approximation on a bounded region of the complex plane.
+\end{itemize}
+\emph{Example} \ts{30:01}: the high-dimensional heat equation. The discrete Laplacian with Dirichlet or periodic boundaries is symmetric, so block-encode it, use a QSP polynomial for $e^{At}$, and pay for the polynomial degree, the queries to $A$, and amplification.
+
+For \textbf{non-normal} $A$ the spectrum is complex, non-unitary growth appears, and scaling factors become large. That is the real limitation of QSVT here.
+
+\paragraph{When is a linear ODE hard?} \ts{31:27--33:20} (An, Liu, et al., ``A theory of quantum differential equation solvers''). There are three bad features:
+\begin{enumerate}[nosep]
+  \item the \textbf{real parts of the eigenvalues}: over long times they give exponential growth or decay;
+  \item \textbf{non-normality}: $\norm{e^{At}}$ can be large even when every eigenvalue decays;
+  \item the closer the problem is to genuine quantum dynamics (anti-Hermitian $A$), the easier it is.
+\end{enumerate}
+Some special systems can be \emph{fast-forwarded}.
+
+\paragraph{Series versus QSVT} \ts{33:20--34:55}. Taylor and Dyson are a sum over ``paths'' built from LCU, natural and sequential. QSVT is a global polynomial approximation that works for long times if the problem is stable, but non-normality hurts it. The two combine: a series can be a subroutine inside a QLSA, and a QLSA itself runs on QSVT.
+
+%=====================================================================
+\section{Route 2c: time marching}\label{sec:marching}
+\ts{34:55--43:23}
+
+\paragraph{Idea.} Step forward with a short-time propagator $V_j\approx e^{A(t_j)h}$ (Euler $I+hA$, a short Taylor or Dyson series), applying it directly on the quantum state:
+\[
+  u_0\xrightarrow{V_0}u_1\xrightarrow{V_1}\cdots\xrightarrow{V_{m-1}}u_m .
+\]
+\paragraph{Why the naive version fails} \ts{36:30--37:57}. Each block-encoded step succeeds with amplitude $s_j\le1$:
+\[
+  V_j\ket0\ket{u_j}=s_j\ket0\ket{u_{j+1}}+\ket{\text{garbage}} .
+\]
+After $m$ steps the success amplitude is $\prod_js_j$, which is exponentially small whenever the $s_j$ are uniformly below 1. That is the generic case for non-unitary evolution such as the heat equation. Hamiltonian simulation does not have this problem, because its $s_j\approx1$.
+
+\paragraph{Fix: uniform singular value amplification (USVA).} After each step, use QSVT to apply a polynomial that is approximately linear on $[0,\sigma_{\max}]$ and multiplies all singular values by $\approx1/\sigma_{\max}$, so the success amplitude returns to $\approx1$. This needs a polynomial approximating a thresholded linear function \ts{40:13, Q\&A}.
+
+\paragraph{Details} (Fang, Lin, Tong 2023): use truncated Dyson series inside each step, then USVA; handle bounded-variation $A(t)$ and non-diagonalizable $A$; use compression gadgets to reuse one block across all steps without extra ancillas. The cost is \textbf{quadratic} in the evolution time \ts{42:35}, through the per-step amplification ratio.
+
+%=====================================================================
+\section{Route 3a: Linear Combination of Hamiltonian Simulation (LCHS)}
+\ts{43:23--1:01:26}
+
+\paragraph{Question.} Can $e^{At}$ be written as a weighted integral of unitaries $e^{-iH(k)t}$? If so, Hamiltonian simulation handles each unitary (inner loop), and LCU combines them (outer loop). No history state and no matrix inversion are needed, and unlike QSVT there is no restriction to normal matrices.
+
+\paragraph{The scalar identity} \ts{46:51}. The Fourier transform of the Cauchy density gives
+\begin{equation}\label{eq:scalar-lchs}
+  e^{-\ell t}=\int_{\R}\frac{1}{\pi(1+k^2)}\,e^{-ik\ell t}\,dk,\qquad \ell t\ge0 .
+\end{equation}
+Check: $\int\frac{e^{-ikx}}{\pi(1+k^2)}dk=e^{-|x|}$.
+
+\paragraph{The operator identity} (An, Liu, Lin 2023). Write the ODE as $\dot u=-\mathcal Au$, with $\mathcal A=-A=L+iH$, $L=\frac{\mathcal A+\mathcal A^\dagger}{2}\succeq0$ (dissipative) and $H=\frac{\mathcal A-\mathcal A^\dagger}{2i}$. Then
+\begin{equation}\label{eq:lchs}
+  \boxed{\;e^{-\mathcal At}=\int_{\R}\frac{1}{\pi(1+k^2)}\,e^{-i(kL+H)t}\,dk\;}
+\end{equation}
+Every $kL+H$ is Hermitian, so every integrand is a Hamiltonian simulation. If $L$ and $H$ commute, this follows from \eqref{eq:scalar-lchs} immediately. The identity holds \emph{without} commutation \ts{52:00, Q\&A}.
+
+\paragraph{From identity to algorithm.}
+\begin{enumerate}[nosep]
+  \item \textbf{Truncate} $k\in[-K,K]$. The tail error is set by how fast the kernel decays.
+  \item \textbf{Quadrature} with nodes $k_j$ and weights $c_j$. The error is set by the oscillation of $e^{-ik_jLt}$, so more dissipation needs finer quadrature.
+  \item \textbf{Simulate} each $e^{-i(k_jL+H)t}$. This contributes the Hamiltonian simulation error.
+  \item \textbf{LCU} over $j$ gives normalization $\alpha=\sum_j|c_j|$, followed by amplitude amplification.
+\end{enumerate}
+
+\paragraph{Cost} \ts{57:20--58:15}. Up to logarithmic factors, the optimal LCHS uses
+\[
+  \text{queries to }A:\ \tilde O\!\left(\frac{\norm{u_0}}{\norm{u(T)}}\,\alpha_AT\right),\qquad
+  \text{state preparations}:\ O\!\left(\frac{\norm{u_0}}{\norm{u(T)}}\right).
+\]
+Both are optimal. The state-preparation count is \emph{only} the amplification factor: unlike QLSA, there is no extra dependence on $T$ or $\norm A$, because $u_0$ is not reloaded for every quadrature node. Better kernels that decay faster than $1/(1+k^2)$, such as $\propto e^{(1+ik)^\beta}$ (An, Childs, Lin 2023) and the near-optimal kernels of Low and Somma \ts{1:00:27} (\emph{to confirm}), shrink the $k$-range and give near-optimal $\log(1/\epsilon)$ dependence.
+
+\paragraph{Non-normality} \ts{50:40}. LCHS works for non-normal and non-diagonalizable $A$. Non-normality still costs, through $\alpha$, the $k$-range and amplification.
+
+\paragraph{Q\&A on commutation} \ts{54:40--56:10}. For LCU-based methods, splitting into \emph{commuting} pieces gives little advantage, unlike Trotter-type splitting. Splitting into \emph{anti-commuting} pieces can help a lot, because the Taylor series simplifies (a remark from Nathan Wiebe in the audience).
+
+\begin{commentary}[: what LCHS says about linear Vlasov--Krook]
+In the free-energy inner product used by the 2026 plasma paper, the collisionless linear Vlasov--Poisson operator is skew-adjoint, because free energy is conserved. Krook damping adds $L=\nu I$. Since $\nu I$ commutes with everything,
+\[
+  e^{-\mathcal At}=e^{-\nu t}\,e^{-iHt},
+\]
+so the \emph{linear} problem is exactly a Hamiltonian simulation followed by a scalar decay, and the cost of non-unitarity is purely the amplification factor $\norm{u_0}/\norm{u(T)}=e^{\nu T}$. Nonlinearity (Carleman) is what breaks this. The diagonal Carleman blocks are $k\nu I$ plus a tensor-sum streaming term (still commuting), but the $F_2$ blocks couple levels. Worth checking carefully in our own notes, since it shows exactly where the cost of the plasma algorithm comes from.
+\end{commentary}
+
+%=====================================================================
+\section{Route 3b: Schr\"odingerization}
+\ts{1:01:26--1:08:02}
+
+\paragraph{Warped phase transform} (Jin, Liu, Yu). With $A=H_1+iH_2$ as in \eqref{eq:cartesian} and $\dot u=Au$, add a variable $p\in\R$ and define
+\begin{equation}
+  v(t,p)=e^{-|p|}\,u(t).
+\end{equation}
+For $p>0$, $\partial_pv=-v$, so $H_1v=-H_1\partial_pv$ and
+\begin{equation}\label{eq:transport}
+  \partial_tv=-H_1\,\partial_pv+iH_2\,v .
+\end{equation}
+The non-unitary growth or decay has become \textbf{transport} in $p$ \ts{1:02:40}. The same equation is used on all of $p$.
+
+\paragraph{Fourier in $p$.} With $\hat v(t,\xi)=\int v\,e^{-i\xi p}dp$, $\partial_p\to i\xi$:
+\begin{equation}
+  \partial_t\hat v=-i\,(\xi H_1-H_2)\,\hat v,
+\end{equation}
+and $\xi H_1-H_2$ is Hermitian for every real $\xi$. So it is a Schr\"odinger equation, one Hamiltonian simulation for each Fourier mode in $\xi$ (block diagonal in $\xi$).
+
+\paragraph{Algorithm} \ts{1:05:29}:
+\begin{enumerate}[nosep]
+  \item prepare $\ket{u_0}\otimes$ the $p$-profile $e^{-|p|}$;
+  \item Fourier transform in $p$;
+  \item simulate the enlarged Hamiltonian;
+  \item inverse Fourier transform;
+  \item recover $u(T)=e^{p}v(T,p)$ by projecting onto $p>p^\ast$.
+\end{enumerate}
+For dissipative $H_1\preceq0$, any $p>0$ works. When $H_1$ has growing modes, $p^\ast$ must exceed about $\lambda_{\max}(H_1)T$. The extra dimension $p$ costs qubits and discretization error. This is a dilation method in the sense of the primer, and it is especially natural for PDE people.
+
+\paragraph{LCHS versus Schr\"odingerization} \ts{1:06:38--1:08:00}.
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+ & LCHS & Schr\"odingerization\\
+\midrule
+extra variable & $k$ (index of a Hamiltonian family) & $p$ (a new coordinate)\\
+unitary object & a family $e^{-i(kL+H)t}$ & one enlarged Hamiltonian\\
+recovery & LCU + post-selection & inverse warped-phase map / projection\\
+numerics & quadrature in $k$ & grid in $p$ / Fourier in $\xi$\\
+Fourier picture & discrete transform & continuous transform\\
+\bottomrule
+\end{tabular}
+\end{center}
+Both treat non-unitary evolution as unitary dynamics in a larger or combined representation, and both end up with essentially the same identity.
+
+%=====================================================================
+\section{Moment matching}
+\ts{1:08:02--1:10:25}
+Moment matching is a recent framework, credited in the talk to a lecturer from an earlier workshop (\emph{citation to confirm}). It generates the non-unitary propagator from a higher-dimensional Hamiltonian evolution, with an ancilla generator chosen so that its moments reproduce the Dyson series of the original problem. With infinitely many moments the match is exact. In practice it is truncated at finite degree. It recovers LCHS (an integral or quadrature representation whose ancilla moments reproduce the non-unitary part) and Schr\"odingerization (a differential or transport generator), and it extends to other tasks such as finite-difference operators.
+
+%=====================================================================
+\section{Summary and frontiers}
+\ts{1:10:25--1:15:18}
+
+\begin{table}[h]
+\centering
+\caption{The speaker's summary page: how each method implements non-unitarity and what controls its cost.}\label{tab:summary}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Method & Extra structure & Main control parameter\\
+\midrule
+QLSA & time-history state (enlarged space--time system) & global condition number $\kappa$\\
+Truncated Taylor/Dyson & series order & $\int\norm{A}$ over a step; truncation\\
+QSVT & singular-value transform, phase sequences & normality; polynomial degree\\
+Time marching & sequential local maps & amplification ratio per step\\
+LCHS & a family of Hamiltonians indexed by $k$ & kernel choice; truncation; quadrature\\
+Schr\"odingerization & ancilla coordinate $p$ & $p$-grid; tail; recovery\\
+Moment matching & ancilla generators & moment defect; dilation cost\\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\paragraph{Open directions} \ts{1:11:52--1:13:12}:
+\begin{itemize}[nosep]
+  \item \textbf{End-to-end} complexity: input and output costs, and lower bounds.
+  \item Controlling \textbf{non-normality}.
+  \item Simulating \textbf{dissipative dynamics} without spectral-gap penalties.
+  \item \textbf{Fast-forwarding} special PDEs (for example with interaction-picture methods).
+  \item Extending LCHS (e.g.\ via Laplace transforms), and co-designing moment-matching ancillas with hardware.
+  \item \textbf{Lower bounds} that identify the true role of spectral gaps and non-normality.
+\end{itemize}
+
+\paragraph{New work} \ts{1:13:12--1:14:54}. The speaker's preprint on an optimal \emph{quantum eigenvalue transformation} via a linear combination of Hermitian-matrix transforms (LCHM), with LCHS as a special case (\emph{citation to confirm}). In the Q\&A: a non-normal matrix function is reduced exactly to a combination of Hermitian matrix functions, generalizing how LCHS handles $e^{At}$.
+
+\begin{commentary}[: how this connects to the Carleman lecture]
+The Carleman lecture's step ``apply any quantum linear ODE solver to the truncated system'' (its \S7) means any route in Table~\ref{tab:summary}. Carleman matrices are non-normal and block upper triangular. That is why the Carleman lecture's improvements list keeps returning to log-norms, Jordan blocks and Lyapunov weightings: they are the same non-normality issues as \S7 here.
+\end{commentary}
+
+\section*{References}
+\begin{enumerate}[label={[\arabic*]},nosep,leftmargin=*]
+\item A.~W.~Harrow, A.~Hassidim, S.~Lloyd, \emph{PRL} 103, 150502 (2009).
+\item P.~C.~S.~Costa \emph{et al.}, ``Optimal scaling quantum linear-systems solver via discrete adiabatic theorem,'' \emph{PRX Quantum} 3 (2022).
+\item D.~W.~Berry, A.~M.~Childs, A.~Ostrander, G.~Wang, ``Quantum algorithm for linear differential equations with exponentially improved dependence on precision,'' \emph{Commun.\ Math.\ Phys.} 356 (2017).
+\item D.~W.~Berry, P.~C.~S.~Costa, ``Quantum algorithm for time-dependent differential equations using Dyson series,'' \emph{Quantum} 8 (2024).
+\item D.~Fang, L.~Lin, Y.~Tong, ``Time-marching based quantum solvers for time-dependent linear differential equations,'' \emph{Quantum} 7 (2023).
+\item D.~An, J.-P.~Liu, D.~Wang, Q.~Zhao, ``A theory of quantum differential equation solvers: limitations and fast-forwarding'' (2022).
+\item D.~An, J.-P.~Liu, L.~Lin, ``Linear combination of Hamiltonian simulation for nonunitary dynamics with optimal state preparation cost,'' \emph{PRL} 131 (2023).
+\item D.~An, A.~M.~Childs, L.~Lin, ``Quantum algorithm for linear non-unitary dynamics with near-optimal dependence on all parameters'' (2023).
+\item S.~Jin, N.~Liu, Y.~Yu, ``Quantum simulation of partial differential equations via Schr\"odingerisation'' (2022--2024).
+\item A.~Gily\'en, Y.~Su, G.~H.~Low, N.~Wiebe, ``Quantum singular value transformation and beyond,'' \emph{STOC} (2019).
+\end{enumerate}
+
+\end{document}
