@@ -1,0 +1,157 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,mathtools,booktabs,enumitem,hyperref,xcolor}
+\hypersetup{colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black}
+\newcommand{\ket}[1]{|#1\rangle}
+\newcommand{\C}{\mathbb{C}}
+\setcounter{MaxMatrixCols}{12}
+
+\title{Gates on a Multi-Qubit State Vector: Explicit Derivations}
+\author{Juan P.\ Roldan, drafted with Claude}
+\date{December 2026}
+
+\begin{document}
+\maketitle
+
+\noindent\textbf{Goal.} Show, with every matrix written out, how a gate that names one or two qubits acts on the full state vector of $q$ qubits; why one-qubit gates alone keep the state simple; why two-qubit gates do not; and what writing a circuit costs compared with computing its output. There are no analogies here, only definitions and calculations. Exercises with answers are in \S\ref{sec:ex}.
+
+%=====================================================================
+\section{The state of $q$ qubits is one vector in $\C^{2^q}$}
+
+\paragraph{Definition.} The state of $q$ qubits is a unit vector $\psi\in\C^{2^q}$. Its entries are indexed by bit strings $b_1b_2\cdots b_q$, ordered as binary numbers:
+\[
+  \psi=\big(\psi_{0\cdots00},\ \psi_{0\cdots01},\ \psi_{0\cdots10},\ \dots,\ \psi_{1\cdots11}\big)^{\mathsf T},\qquad \ket{b_1\cdots b_q}=e_{j},\ j=(b_1\cdots b_q)_2 .
+\]
+For $q=2$ the order is $00,01,10,11$, i.e.\ indices $0,1,2,3$. Qubit 1 is the leftmost bit.
+
+\emph{Convention warning.} Qiskit numbers the qubits from the right (qubit 0 is the rightmost bit). The mathematics is identical, only the labels flip. These notes use the left-to-right order of the IBM lessons.
+
+%=====================================================================
+\section{The Kronecker product}
+
+\paragraph{Definition.} For $a\in\C^m$, $b\in\C^n$, $a\otimes b\in\C^{mn}$ is the vector whose entries are all the products $a_ib_j$, in the order $(i,j)$:
+\[
+  \begin{pmatrix}a_0\\a_1\end{pmatrix}\otimes\begin{pmatrix}b_0\\b_1\end{pmatrix}
+  =\begin{pmatrix}a_0b_0\\a_0b_1\\a_1b_0\\a_1b_1\end{pmatrix}.
+\]
+For matrices, $G\otimes K$ is the block matrix $[\,G_{ij}K\,]$: replace each entry $G_{ij}$ of $G$ by the block $G_{ij}K$.
+
+\paragraph{The mixed-product rule.} For matrices $G,K$ and vectors $a,b$ of compatible sizes,
+\begin{equation}\label{eq:mixed}
+  (G\otimes K)(a\otimes b)=(Ga)\otimes(Kb).
+\end{equation}
+\emph{Proof for $2\times2$:} the $(i,j)$ entry of the left side is $\sum_{k,l}G_{ik}K_{jl}a_kb_l=\big(\sum_kG_{ik}a_k\big)\big(\sum_lK_{jl}b_l\big)=(Ga)_i(Kb)_j$, which is the $(i,j)$ entry of the right side. $\square$
+
+%=====================================================================
+\section{A one-qubit gate acting on two qubits}
+
+A one-qubit gate is a $2\times2$ unitary $G$. ``Apply $G$ to qubit 1'' means the $4\times4$ matrix $G\otimes I$; ``apply $G$ to qubit 2'' means $I\otimes G$. Take the Hadamard gate $H=\frac1{\sqrt2}\begin{pmatrix}1&1\\1&-1\end{pmatrix}$:
+\[
+  H\otimes I=\frac1{\sqrt2}\begin{pmatrix}1&0&1&0\\0&1&0&1\\1&0&-1&0\\0&1&0&-1\end{pmatrix},\qquad
+  I\otimes H=\frac1{\sqrt2}\begin{pmatrix}1&1&0&0\\1&-1&0&0\\0&0&1&1\\0&0&1&-1\end{pmatrix}.
+\]
+Apply each to a general $x=(x_0,x_1,x_2,x_3)$:
+\[
+  (H\otimes I)x=\tfrac1{\sqrt2}\begin{pmatrix}x_0+x_2\\x_1+x_3\\x_0-x_2\\x_1-x_3\end{pmatrix},\qquad
+  (I\otimes H)x=\tfrac1{\sqrt2}\begin{pmatrix}x_0+x_1\\x_0-x_1\\x_2+x_3\\x_2-x_3\end{pmatrix}.
+\]
+
+\paragraph{The pairing rule.} $H\otimes I$ combines entries $(0,2)$ and $(1,3)$: the index pairs that differ only in bit 1 ($\underline{0}0\leftrightarrow\underline{1}0$, $\underline{0}1\leftrightarrow\underline{1}1$). $I\otimes H$ combines $(0,1)$ and $(2,3)$: the pairs that differ only in bit 2. Each pair is multiplied by the same $2\times2$ matrix $H$.
+
+\paragraph{General $q$.} A one-qubit gate $G$ on qubit $k$ is the $2^q\times2^q$ matrix $I^{\otimes(k-1)}\otimes G\otimes I^{\otimes(q-k)}$. In entries:
+\begin{equation}\label{eq:pair}
+  \begin{pmatrix}x'_{\cdots0_k\cdots}\\x'_{\cdots1_k\cdots}\end{pmatrix}=G\begin{pmatrix}x_{\cdots0_k\cdots}\\x_{\cdots1_k\cdots}\end{pmatrix}
+  \quad\text{for each of the }2^{q-1}\text{ settings of the other bits.}
+\end{equation}
+So the instruction ``$G$ on qubit $k$'' is described by 4 numbers, but executing it changes all $2^q$ entries.
+
+\emph{Example, $q=3$, $G$ on qubit 2.} The pairs are the indices that differ only in the middle bit: $(000,010),(001,011),(100,110),(101,111)$, i.e.\ $(0,2),(1,3),(4,6),(5,7)$. Four pairs, each multiplied by $G$.
+
+%=====================================================================
+\section{Product states stay product states under one-qubit gates}
+
+\paragraph{Definition.} $\psi\in\C^{2^q}$ is a \emph{product state} if $\psi=a^{(1)}\otimes a^{(2)}\otimes\cdots\otimes a^{(q)}$ with each $a^{(k)}\in\C^2$. It is described by $2q$ numbers instead of $2^q$.
+
+\paragraph{Claim.} Applying one-qubit gates to a product state gives a product state.
+\emph{Proof.} By \eqref{eq:mixed}, $(G\otimes I)(a\otimes b)=(Ga)\otimes(Ib)=(Ga)\otimes b$. Each gate updates one factor. $\square$
+
+\paragraph{Consequence.} The start state $\ket{0\cdots0}=e_0\otimes\cdots\otimes e_0$ is a product state. A circuit with \emph{only} one-qubit gates can therefore be computed classically by updating $q$ two-vectors: $O(q)$ work per gate, no $2^q$.
+
+%=====================================================================
+\section{A two-qubit gate: CNOT}
+
+\paragraph{Definition.} CNOT with control qubit 1 and target qubit 2 flips bit 2 when bit 1 is 1: $\ket{00}\to\ket{00}$, $\ket{01}\to\ket{01}$, $\ket{10}\to\ket{11}$, $\ket{11}\to\ket{10}$. As a matrix it swaps entries 2 and 3:
+\[
+  \mathrm{CNOT}=\begin{pmatrix}1&0&0&0\\0&1&0&0\\0&0&0&1\\0&0&1&0\end{pmatrix},\qquad
+  \mathrm{CNOT}\,x=(x_0,\,x_1,\,x_3,\,x_2)^{\mathsf T}.
+\]
+It is \emph{not} of the form $G\otimes K$ for any $2\times2$ matrices $G,K$ (check: the top-left $2\times2$ block is $I$ and the bottom-right is $X=\begin{pmatrix}0&1\\1&0\end{pmatrix}$, but in $G\otimes K$ every block is a multiple of the same $K$).
+
+\paragraph{Worked circuit: $H$ on qubit 1, then CNOT.}
+\[
+  e_0=\begin{pmatrix}1\\0\\0\\0\end{pmatrix}
+  \xrightarrow{\;H\otimes I\;}\frac1{\sqrt2}\begin{pmatrix}1\\0\\1\\0\end{pmatrix}
+  \xrightarrow{\;\mathrm{CNOT}\;}\frac1{\sqrt2}\begin{pmatrix}1\\0\\0\\1\end{pmatrix}.
+\]
+After the first gate the state is $\frac1{\sqrt2}(1,1)\otimes(1,0)$, a product. After CNOT it is not, by the test below.
+
+\paragraph{Product test for two qubits.} Reshape $\psi\in\C^4$ into the $2\times2$ matrix $\Psi=\begin{pmatrix}\psi_{00}&\psi_{01}\\\psi_{10}&\psi_{11}\end{pmatrix}$ (row index $b_1$, column index $b_2$). If $\psi=a\otimes b$ then $\Psi=ab^{\mathsf T}$, a rank-1 matrix. Conversely, every rank-1 $2\times2$ matrix has the form $ab^{\mathsf T}$. Hence
+\[
+  \psi\text{ is a product state}\iff\operatorname{rank}\Psi=1\iff\det\Psi=\psi_{00}\psi_{11}-\psi_{01}\psi_{10}=0 .
+\]
+For $\frac1{\sqrt2}(1,0,0,1)$: $\det\Psi=\tfrac12\neq0$. Entangled. For $\frac1{\sqrt2}(1,0,1,0)$: $\det\Psi=0$. Product.
+
+\paragraph{For general $q$.} Once two-qubit gates have acted, the state is in general not a product. No set of $2q$ numbers describes it, and a classical computation must store and update all $2^q$ entries. (Exact statement: the minimal description grows with the ranks of such reshapings, which can reach $2^{q/2}$.)
+
+%=====================================================================
+\section{What a circuit is, and what it costs}
+
+A circuit is an ordered list of gates $g_1,\dots,g_L$. Each entry is a small matrix ($2\times2$ or $4\times4$) together with the qubit indices it acts on. The circuit's total matrix is
+\[
+  U=U_L\cdots U_2U_1,\qquad U_\ell=I\otimes\cdots\otimes(\text{small matrix of }g_\ell\text{ in its slots})\otimes\cdots\otimes I .
+\]
+Two different costs:
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Task & Classical work & Size of result\\
+\midrule
+Write down the circuit (the list $g_1,\dots,g_L$) & $O(L)$ & $O(L)$ numbers\\
+Compute $U\psi_0$ entry by entry, gate by gate, via \eqref{eq:pair} & $O(L\cdot2^q)$ & $2^q$ numbers\\
+Form the matrix $U$ explicitly & $O(L\cdot4^q)$ & $4^q$ numbers\\
+\bottomrule
+\end{tabular}
+\end{center}
+For $q=50$: $2^{50}\approx1.1\times10^{15}$, so the middle row needs about $10^{15}$ operations per gate and $16$ petabytes of storage per state. The quantum computer carries out the middle row physically: after $L$ gates its register is in the state $U\psi_0$.
+
+\paragraph{Where the circuit list comes from.} The list is produced by a program, typically loops over qubit indices. For example, $H$ on every qubit is $q$ list entries:
+\[
+  U=H\otimes H\otimes\cdots\otimes H,\qquad U e_0=2^{-q/2}(1,1,\dots,1)^{\mathsf T}.
+\]
+That is $q$ gates whose output has $2^q$ equal entries. (Check with \eqref{eq:mixed}: $He_0=\frac1{\sqrt2}(1,1)$ in every factor.) For a matrix $A$ from a PDE stencil, the circuits that apply or block-encode it are built the same way, from loops whose length is polynomial in $q$. An arbitrary $2^q\times2^q$ unitary has no such structure, and generically needs about $4^q$ gates.
+
+%=====================================================================
+\section{Exercises}\label{sec:ex}
+Do them by hand; answers follow.
+\begin{enumerate}[label=\textbf{E\arabic*.},leftmargin=*]
+  \item Write $X\otimes I$ and $I\otimes X$ as $4\times4$ matrices, with $X=\begin{pmatrix}0&1\\1&0\end{pmatrix}$. What does each do to $(x_0,x_1,x_2,x_3)$?
+  \item Compute $\mathrm{CNOT}\,\ket{10}$ and $\mathrm{CNOT}\,\ket{11}$ as vectors.
+  \item Is $\tfrac12(1,1,1,1)$ a product state? If so, find $a,b$ with $a\otimes b$ equal to it.
+  \item Is $\tfrac12(1,1,1,-1)$ a product state?
+  \item Starting from $e_0\in\C^4$, apply $H\otimes I$, then CNOT, then $H\otimes I$ again. Give the final vector and say whether it is a product.
+  \item For $q=3$, list the index pairs that a one-qubit gate on qubit 3 combines.
+  \item Using \eqref{eq:mixed}, show $(H\otimes H)e_0=\tfrac12(1,1,1,1)$ without writing a $4\times4$ matrix.
+\end{enumerate}
+
+\subsection*{Answers}
+\begin{enumerate}[label=\textbf{E\arabic*.},leftmargin=*]
+  \item $X\otimes I=\begin{pmatrix}0&0&1&0\\0&0&0&1\\1&0&0&0\\0&1&0&0\end{pmatrix}$: $(x_2,x_3,x_0,x_1)$, swaps the pairs that differ in bit 1. $I\otimes X=\begin{pmatrix}0&1&0&0\\1&0&0&0\\0&0&0&1\\0&0&1&0\end{pmatrix}$: $(x_1,x_0,x_3,x_2)$, swaps the pairs that differ in bit 2.
+  \item $\ket{10}=e_2\mapsto e_3=\ket{11}$; $\ket{11}=e_3\mapsto e_2=\ket{10}$.
+  \item $\det\Psi=\tfrac14-\tfrac14=0$: product. $a=b=\tfrac1{\sqrt2}(1,1)$.
+  \item $\det\Psi=-\tfrac14-\tfrac14=-\tfrac12\neq0$: entangled.
+  \item $e_0\to\tfrac1{\sqrt2}(1,0,1,0)\to\tfrac1{\sqrt2}(1,0,0,1)\to$ apply the $H\otimes I$ formula with $x=\tfrac1{\sqrt2}(1,0,0,1)$: $\big(\tfrac{x_0+x_2}{\sqrt2},\tfrac{x_1+x_3}{\sqrt2},\tfrac{x_0-x_2}{\sqrt2},\tfrac{x_1-x_3}{\sqrt2}\big)=\tfrac12(1,1,1,-1)$. Entangled, by E4.
+  \item Indices differing only in the last bit: $(0,1),(2,3),(4,5),(6,7)$.
+  \item $e_0=e_0^{(2)}\otimes e_0^{(2)}$ with $e_0^{(2)}=(1,0)$, so $(H\otimes H)e_0=(He_0^{(2)})\otimes(He_0^{(2)})=\tfrac1{\sqrt2}(1,1)\otimes\tfrac1{\sqrt2}(1,1)=\tfrac12(1,1,1,1)$.
+\end{enumerate}
+
+\end{document}
