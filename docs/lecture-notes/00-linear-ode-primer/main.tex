@@ -62,41 +62,95 @@ The total cost is the sum of the three. A claimed ``exponential speedup'' in the
 %=====================================================================
 \section{Easy case: unitary evolution (Hamiltonian simulation)}
 
-Consider
+We go line by line. Everything in this section uses one assumption.
+
+\paragraph{Line 1: the equation.}
 \[
   \dot u=-iHu,\qquad H=H^\dagger .
 \]
-The solution $u(T)=e^{-iHT}u_0$ is unitary, so the norm is conserved and a quantum computer can apply it directly. This is \textbf{Hamiltonian simulation}, the native task of quantum computers. For sparse $H$ the best methods cost about
+This is an ordinary linear ODE $\dot u=Au$ with the special generator $A=-iH$. The condition $H^\dagger=H$ is the same as $A^\dagger=-A$: the generator is \emph{anti-Hermitian}.
+
+\paragraph{Line 2: the solution.} $u(T)=e^{AT}u_0=e^{-iHT}u_0$, the usual constant-coefficient solution.
+
+\paragraph{Line 3: the solution map is unitary.} Let $U=e^{-iHT}$. Then $U^\dagger=e^{(-iHT)^\dagger}=e^{iH^\dagger T}=e^{iHT}$, so $U^\dagger U=e^{iHT}e^{-iHT}=I$. (The two exponents are the same matrix up to sign, so they commute.)
+
+\paragraph{Line 4: the norm is conserved.} Either from line 3, $\norm{u(T)}^2=u_0^\dagger U^\dagger Uu_0=\norm{u_0}^2$, or directly from the ODE:
+\[
+  \tfrac{d}{dt}\norm{u}^2=u^\dagger\dot u+\dot u^\dagger u=-i\,u^\dagger Hu+i\,u^\dagger H u=0 .
+\]
+
+\paragraph{Line 5: a quantum computer can apply it directly.} Gates are unitary, products of gates are unitary, and $U$ is unitary. So $U$ can be built from gates and applied to $\ket{u_0}$, giving $\ket{u(T)}$ with probability 1, with no ancilla and no post-selection. This is \textbf{Hamiltonian simulation}, the native task of quantum computers.
+
+\paragraph{Line 6: the cost.} For sparse $H$ the best methods use about
 \[
   O\big(\norm{H}T+\log(1/\epsilon)\big)
 \]
-operations, up to sparsity factors. The cost depends only on $\log N$ through each operation.
+operations, up to sparsity factors. $\norm H$ is the fastest rate at which any mode's phase rotates, so $\norm H T$ is the total phase of the fastest mode: the dimensionless ``amount of dynamics''. It is provably necessary. The precision term is additive and logarithmic. $N$ enters only through the cost of each operation, which acts on $\log_2N$ qubits.
+
+\paragraph{The link to \S4.} Split any generator into Hermitian and anti-Hermitian parts, $A=H_1+iH_2$ with $H_1=(A+A^\dagger)/2$. Then
+\[
+  \tfrac{d}{dt}\norm{u}^2=2\,u^\dagger H_1u .
+\]
+This section is the case $H_1=0$. Dissipation means $H_1\preceq0$. You can tell which case you are in \emph{before} running anything, because it is a property of $A$, i.e.\ of your discretized equation, not of the solution.
 
 \begin{cfd}
-Conservative, non-dissipative dynamics: linear advection, the wave equation, ideal MHD waves. $\norm{H}T$ plays the role of the number of CFL-limited time steps, $T/\Delta t_{\text{CFL}}\sim\lambda_{\max}T$. Refine the grid and $\norm{H}$ grows, exactly like the stiffness of an explicit scheme.
+Conservative, non-dissipative dynamics: linear advection with central differences (antisymmetric $D$), the wave equation, ideal MHD waves. $\norm{H}T$ plays the role of the number of CFL-limited time steps, $T/\Delta t_{\text{CFL}}\sim\lambda_{\max}T$. Refine the grid and $\norm{H}$ grows, exactly like the stiffness of an explicit scheme.
 \end{cfd}
 
 %=====================================================================
 \section{Hard case: dissipation (non-unitary evolution)}
 
-Physics usually has damping: viscosity, collisions (Krook), diffusion. For
+Physics usually has damping: viscosity, collisions (Krook), diffusion. Now $H_1\neq0$ and $\norm{u(T)}<\norm{u_0}$.
+
+\paragraph{What shrinks, and what doesn't.} The qubit state never shrinks: it is always a unit vector holding the \emph{direction} $u/\norm u$. What shrinks is the mathematical vector $u(t)$. The scale $\norm u$ is tracked separately (\S1).
+
+\paragraph{Uniform decay is easy.} If $A=-\nu I+iH_2$, then $-\nu I$ commutes with everything and
 \[
-  \dot u=Au,\qquad A\neq-A^\dagger,
+  e^{AT}=e^{-\nu T}\,e^{iH_2T}.
 \]
-$e^{AT}$ shrinks vectors, and a shrinking map cannot be unitary. There are three standard ways around this, and the lecture mentions all three at 2:41.
+Apply the unitary part with gates and multiply by the scalar $e^{-\nu T}$ classically. No new machinery is needed.
+
+\paragraph{Non-uniform decay is the real problem.} Take $A=\mathrm{diag}(-1,-5)$ and $u_0=(1,1)/\sqrt2$. Then $u(1)=(e^{-1},e^{-5})/\sqrt2\approx(0.37,\,0.007)/\sqrt2$. The \emph{direction} has changed, swinging toward the slowly decaying mode. The map we would need on the quantum state is
+\[
+  \ket{u_0}\;\mapsto\;\frac{e^{AT}u_0}{\norm{e^{AT}u_0}},
+\]
+which is not even linear, because the divisor depends on $u_0$. No fixed gate sequence implements it for every input. (Some rotation does take this \emph{particular} $\ket{u_0}$ to $\ket{u(T)}$, but building it requires knowing $u(T)$, which is circular.)
+
+There are three standard ways around this, and the lecture mentions all three at 2:41.
 
 \subsection{Block encoding: hide a matrix inside a bigger unitary}
-If $\norm{A}\le\alpha$, you can find a unitary $U$, on one or more extra (ancilla) qubits, whose top-left block is $A/\alpha$:
-\[
-  U=\begin{pmatrix}A/\alpha & \ast\\ \ast & \ast\end{pmatrix}.
-\]
-Apply $U$ to $\ket{0}_{\text{anc}}\ket{\psi}$ and measure the ancilla. With probability $\norm{A\psi}^2/\alpha^2$ you get 0, and the system is left in $A\ket{\psi}/\norm{A\psi}$. This is \textbf{post-selection}: keep the run only if the ancilla reads 0.
 
-\emph{Check it yourself (two lines).} For Hermitian $A$ with $\norm{A}\le1$,
+\paragraph{Construction.} Add one extra qubit, the \emph{ancilla}, written first. For Hermitian $A$ with $\norm{A}\le1$, define the $2N\times2N$ matrix
 \[
-  U=\begin{pmatrix}A & \sqrt{I-A^2}\\ \sqrt{I-A^2} & -A\end{pmatrix}
+  U=\begin{pmatrix}A & \sqrt{I-A^2}\\ \sqrt{I-A^2} & -A\end{pmatrix}.
 \]
-is unitary: multiply $U^\dagger U$ out and use the fact that $A$ commutes with $\sqrt{I-A^2}$. This is the ``dilation'' or ``embedding'' the lecture mentions at 7:46. The non-unitary map lives inside a bigger unitary one.
+\emph{Check it is unitary (two lines).} Multiply $U^\dagger U$ out, using that $A$ commutes with $\sqrt{I-A^2}$: the diagonal blocks give $A^2+(I-A^2)=I$ and the off-diagonal blocks cancel. So $U$ can be built from gates, and the non-unitary $A$ sits in its top-left block. This is the ``dilation'' or ``embedding'' the lecture mentions at 7:46. For a general $A$ one block-encodes $A/\alpha$ with $\alpha\ge\norm A$, by other constructions with the same structure.
+
+\paragraph{What applying $U$ does.} Start with ancilla $=0$, i.e.\ the vector $(\psi,\,0)$. Then
+\[
+  U\begin{pmatrix}\psi\\0\end{pmatrix}=\begin{pmatrix}A\psi\\ \sqrt{I-A^2}\,\psi\end{pmatrix}
+  \qquad\begin{array}{l}\leftarrow\text{ ancilla }=0\text{ block: what we want}\\ \leftarrow\text{ ancilla }=1\text{ block: ``garbage''}\end{array}
+\]
+
+\paragraph{Measuring the ancilla.} Apply the rule for measuring one part of a two-part system (IBM course, unit 2): the probability of ancilla $=a$ is the squared length of block $a$, and afterwards the system holds that block, renormalized. So
+\[
+  \Pr(\text{ancilla}=0)=\norm{A\psi}^2,\qquad\text{system becomes }\frac{A\psi}{\norm{A\psi}} .
+\]
+
+\paragraph{Post-selection} means: look at the ancilla. If it reads 1, discard the run and start again. On average you need $1/\norm{A\psi}^2$ attempts (about $1/\norm{A\psi}$ with amplitude amplification). The success rate itself is an estimate of $\norm{A\psi}^2$, which is how the scale of the solution is recovered.
+
+\paragraph{Worked example.} $A=\mathrm{diag}(0.5,\,1)$ and $\psi=(0.6,\,0.8)$. Then $A\psi=(0.30,\,0.80)$ and $\sqrt{I-A^2}\,\psi=(0.866\cdot0.6,\,0)=(0.52,\,0)$. The 4-vector after $U$, as a table:
+\begin{center}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & system $=0$ & system $=1$\\
+\midrule
+ancilla $=0$ & 0.30 & 0.80\\
+ancilla $=1$ & 0.52 & 0.00\\
+\bottomrule
+\end{tabular}
+\end{center}
+Check: $0.09+0.64+0.27=1$. Measuring the ancilla gives 0 with probability $0.73=\norm{A\psi}^2$, leaving the system in $(0.30,0.80)/0.854$, the correct direction of $A\psi$. It gives 1 with probability $0.27$, and that run is discarded.
 
 \begin{cfd}
 The price is the normalization $\alpha$, and it shows up everywhere. In the Carleman lecture, ``the normalization grows only mildly'' (46:46) is a statement about $\alpha$ for the Carleman matrix. Post-selection is rejection sampling: a small success probability means many repeated runs.
