@@ -72,7 +72,9 @@ This is an ordinary linear ODE $\dot u=Au$ with the special generator $A=-iH$. T
 
 \paragraph{Line 2: the solution.} $u(T)=e^{AT}u_0=e^{-iHT}u_0$, the usual constant-coefficient solution.
 
-\paragraph{Line 3: the solution map is unitary.} Let $U=e^{-iHT}$. Then $U^\dagger=e^{(-iHT)^\dagger}=e^{iH^\dagger T}=e^{iHT}$, so $U^\dagger U=e^{iHT}e^{-iHT}=I$. (The two exponents are the same matrix up to sign, so they commute.)
+\paragraph{Terminology.} The \emph{solution} $u(T)$ is a vector. The matrix $U=e^{AT}$ that takes $u_0$ to $u(T)$ is the \emph{propagator} (or evolution operator). ``Unitary'' and ``non-unitary'' always describe the propagator, never the solution vector.
+
+\paragraph{Line 3: the propagator is unitary.} Let $U=e^{-iHT}$. Then $U^\dagger=e^{(-iHT)^\dagger}=e^{iH^\dagger T}=e^{iHT}$, so $U^\dagger U=e^{iHT}e^{-iHT}=I$. (The two exponents are the same matrix up to sign, so they commute.)
 
 \paragraph{Line 4: the norm is conserved.} Either from line 3, $\norm{u(T)}^2=u_0^\dagger U^\dagger Uu_0=\norm{u_0}^2$, or directly from the ODE:
 \[
@@ -93,9 +95,17 @@ operations, up to sparsity factors. $\norm H$ is the fastest rate at which any m
 \]
 This section is the case $H_1=0$. Dissipation means $H_1\preceq0$. You can tell which case you are in \emph{before} running anything, because it is a property of $A$, i.e.\ of your discretized equation, not of the solution.
 
-\begin{cfd}
-Conservative, non-dissipative dynamics: linear advection with central differences (antisymmetric $D$), the wave equation, ideal MHD waves. $\norm{H}T$ plays the role of the number of CFL-limited time steps, $T/\Delta t_{\text{CFL}}\sim\lambda_{\max}T$. Refine the grid and $\norm{H}$ grows, exactly like the stiffness of an explicit scheme.
-\end{cfd}
+\paragraph{Example 1 (conservative, $2\times2$).} Take
+\[
+  A=\begin{pmatrix}0&1\\-1&0\end{pmatrix}.
+\]
+\begin{itemize}[nosep,leftmargin=*]
+  \item \emph{Anti-Hermitian?} $A^\dagger=A^{\mathsf T}=\begin{pmatrix}0&-1\\1&0\end{pmatrix}=-A$. Yes.
+  \item \emph{Hermitian part:} $H_1=\tfrac12(A+A^\dagger)=0$. So no dissipation.
+  \item \emph{The $H$:} from $A=-iH$, $H=iA=\begin{pmatrix}0&i\\-i&0\end{pmatrix}$. Check $H^\dagger$: transpose gives $\begin{pmatrix}0&-i\\i&0\end{pmatrix}$, then conjugate gives $\begin{pmatrix}0&i\\-i&0\end{pmatrix}=H$. Hermitian, as required. The $i$ is only bookkeeping: it turns the real antisymmetric $A$ into a Hermitian $H$.
+  \item \emph{Propagator:} $e^{AT}=\begin{pmatrix}\cos T&\sin T\\-\sin T&\cos T\end{pmatrix}$, a rotation by angle $T$. Columns are orthonormal, so $U^\dagger U=I$.
+  \item \emph{Solution:} with $u_0=(0.6,\,0.8)$ and $T=\pi/2$, $u(T)=(0.8,\,-0.6)$. Its length is still 1. The vector rotates and never shrinks.
+\end{itemize}
 
 %=====================================================================
 \section{Hard case: dissipation (non-unitary evolution)}
@@ -110,7 +120,23 @@ Physics usually has damping: viscosity, collisions (Krook), diffusion. Now $H_1\
 \]
 Apply the unitary part with gates and multiply by the scalar $e^{-\nu T}$ classically. No new machinery is needed.
 
-\paragraph{Non-uniform decay is the real problem.} Take $A=\mathrm{diag}(-1,-5)$ and $u_0=(1,1)/\sqrt2$. Then $u(1)=(e^{-1},e^{-5})/\sqrt2\approx(0.37,\,0.007)/\sqrt2$. The \emph{direction} has changed, swinging toward the slowly decaying mode. The map we would need on the quantum state is
+\paragraph{Example 2 (dissipative, $2\times2$).} Add damping to Example 1:
+\[
+  A=\begin{pmatrix}-1&1\\-1&-3\end{pmatrix}
+  =\underbrace{\begin{pmatrix}-1&0\\0&-3\end{pmatrix}}_{H_1}
+  +\underbrace{\begin{pmatrix}0&1\\-1&0\end{pmatrix}}_{iH_2}.
+\]
+\begin{itemize}[nosep,leftmargin=*]
+  \item $A^\dagger=\begin{pmatrix}-1&-1\\1&-3\end{pmatrix}\neq-A$, so it is not anti-Hermitian.
+  \item $H_1=\tfrac12(A+A^\dagger)=\mathrm{diag}(-1,-3)$: the diagonal damping. $iH_2=\tfrac12(A-A^\dagger)$ is the rotation part from Example 1.
+  \item $\tfrac{d}{dt}\norm u^2=2u^\dagger H_1u=-2(u_1^2+3u_2^2)<0$ for every $u\neq0$. The norm always decreases, at a rate that depends on the direction.
+\end{itemize}
+
+\paragraph{Non-uniform decay is the real problem.} Drop the rotation to see the effect cleanly: take $A=\mathrm{diag}(-\ln2,\,-\ln10)$ and $T=1$, so the propagator is
+\[
+  M=e^{AT}=\begin{pmatrix}0.5&0\\0&0.1\end{pmatrix}.
+\]
+With $u_0=(0.6,\,0.8)$, $u(T)=Mu_0=(0.30,\,0.08)$. Its length is $0.31$, and its \emph{direction} is $(0.97,\,0.26)$, swinging toward the slowly decaying first component. The map we would need on the quantum state is
 \[
   \ket{u_0}\;\mapsto\;\frac{e^{AT}u_0}{\norm{e^{AT}u_0}},
 \]
@@ -120,41 +146,58 @@ There are three standard ways around this, and the lecture mentions all three at
 
 \subsection{Block encoding: hide a matrix inside a bigger unitary}
 
-\paragraph{Construction.} Add one extra qubit, the \emph{ancilla}, written first. For Hermitian $A$ with $\norm{A}\le1$, define the $2N\times2N$ matrix
+\paragraph{Construction.} Add one extra qubit, the \emph{ancilla}, written first. Let $M$ be the matrix we want to apply; for us it is the propagator $e^{AT}$. For Hermitian $M$ with $\norm{M}\le1$, define the $2N\times2N$ matrix
 \[
-  U=\begin{pmatrix}A & \sqrt{I-A^2}\\ \sqrt{I-A^2} & -A\end{pmatrix}.
+  U=\begin{pmatrix}M & \sqrt{I-M^2}\\ \sqrt{I-M^2} & -M\end{pmatrix}.
 \]
-\emph{Check it is unitary (two lines).} Multiply $U^\dagger U$ out, using that $A$ commutes with $\sqrt{I-A^2}$: the diagonal blocks give $A^2+(I-A^2)=I$ and the off-diagonal blocks cancel. So $U$ can be built from gates, and the non-unitary $A$ sits in its top-left block. This is the ``dilation'' or ``embedding'' the lecture mentions at 7:46. For a general $A$ one block-encodes $A/\alpha$ with $\alpha\ge\norm A$, by other constructions with the same structure.
+\emph{Check it is unitary (two lines).} Multiply $U^\dagger U$ out, using that $M$ commutes with $\sqrt{I-M^2}$: the diagonal blocks give $M^2+(I-M^2)=I$ and the off-diagonal blocks cancel. So $U$ can be built from gates, and the non-unitary $M$ sits in its top-left block. This is the ``dilation'' or ``embedding'' the lecture mentions at 7:46. General (non-Hermitian) $M$ can be block-encoded by other constructions with the same structure.
 
 \paragraph{What applying $U$ does.} Start with ancilla $=0$, i.e.\ the vector $(\psi,\,0)$. Then
 \[
-  U\begin{pmatrix}\psi\\0\end{pmatrix}=\begin{pmatrix}A\psi\\ \sqrt{I-A^2}\,\psi\end{pmatrix}
+  U\begin{pmatrix}\psi\\0\end{pmatrix}=\begin{pmatrix}M\psi\\ \sqrt{I-M^2}\,\psi\end{pmatrix}
   \qquad\begin{array}{l}\leftarrow\text{ ancilla }=0\text{ block: what we want}\\ \leftarrow\text{ ancilla }=1\text{ block: ``garbage''}\end{array}
 \]
 
 \paragraph{Measuring the ancilla.} Apply the rule for measuring one part of a two-part system (IBM course, unit 2): the probability of ancilla $=a$ is the squared length of block $a$, and afterwards the system holds that block, renormalized. So
 \[
-  \Pr(\text{ancilla}=0)=\norm{A\psi}^2,\qquad\text{system becomes }\frac{A\psi}{\norm{A\psi}} .
+  \Pr(\text{ancilla}=0)=\norm{M\psi}^2,\qquad\text{system becomes }\frac{M\psi}{\norm{M\psi}} .
 \]
 
-\paragraph{Post-selection} means: look at the ancilla. If it reads 1, discard the run and start again. On average you need $1/\norm{A\psi}^2$ attempts (about $1/\norm{A\psi}$ with amplitude amplification). The success rate itself is an estimate of $\norm{A\psi}^2$, which is how the scale of the solution is recovered.
+\paragraph{Post-selection} means: look at the ancilla. If it reads 1, discard the run and start again. On average you need $1/\norm{M\psi}^2$ attempts (about $1/\norm{M\psi}$ with amplitude amplification). The success rate itself is an estimate of $\norm{M\psi}^2$, which is how the scale of the solution is recovered.
 
-\paragraph{Worked example.} $A=\mathrm{diag}(0.5,\,1)$ and $\psi=(0.6,\,0.8)$. Then $A\psi=(0.30,\,0.80)$ and $\sqrt{I-A^2}\,\psi=(0.866\cdot0.6,\,0)=(0.52,\,0)$. The 4-vector after $U$, as a table:
-\begin{center}
-\begin{tabular}{@{}lcc@{}}
-\toprule
- & system $=0$ & system $=1$\\
-\midrule
-ancilla $=0$ & 0.30 & 0.80\\
-ancilla $=1$ & 0.52 & 0.00\\
-\bottomrule
-\end{tabular}
-\end{center}
-Check: $0.09+0.64+0.27=1$. Measuring the ancilla gives 0 with probability $0.73=\norm{A\psi}^2$, leaving the system in $(0.30,0.80)/0.854$, the correct direction of $A\psi$. It gives 1 with probability $0.27$, and that run is discarded.
+\paragraph{Worked example (continuing Example 2).} Block-encode $M=\mathrm{diag}(0.5,\,0.1)$. Then $\sqrt{I-M^2}=\mathrm{diag}(\sqrt{0.75},\,\sqrt{0.99})=\mathrm{diag}(0.866,\,0.995)$, and the full $4\times4$ unitary, in the basis order (ancilla, system) $=00,01,10,11$, is
+\[
+  U=\begin{pmatrix}
+    0.5 & 0 & 0.866 & 0\\
+    0 & 0.1 & 0 & 0.995\\
+    0.866 & 0 & -0.5 & 0\\
+    0 & 0.995 & 0 & -0.1
+  \end{pmatrix}.
+\]
+(Check one column: $0.5^2+0.866^2=1$.) Start with ancilla $=0$ and system $=u_0$: the input is $(0.6,\,0.8,\,0,\,0)$. Then
+\[
+  U\begin{pmatrix}0.6\\0.8\\0\\0\end{pmatrix}=\begin{pmatrix}0.30\\0.08\\0.52\\0.796\end{pmatrix}
+  \qquad
+  \begin{tabular}{@{}lcc@{}}
+  \toprule
+   & system $=0$ & system $=1$\\
+  \midrule
+  ancilla $=0$ & 0.30 & 0.08\\
+  ancilla $=1$ & 0.52 & 0.796\\
+  \bottomrule
+  \end{tabular}
+\]
+\begin{itemize}[nosep,leftmargin=*]
+  \item Check: $0.09+0.0064+0.27+0.634=1$. It is a valid unit state.
+  \item The ancilla $=0$ row is exactly $Mu_0=(0.30,\,0.08)$.
+  \item $\Pr(\text{ancilla}=0)=0.09+0.0064=0.096=\norm{Mu_0}^2$. When it happens, the system holds $(0.30,\,0.08)/0.31=(0.97,\,0.26)$: the correct direction.
+  \item $\Pr(\text{ancilla}=1)=0.904$. Those runs are discarded.
+  \item You need about $1/0.096\approx10$ runs per success. Stronger damping means fewer successes: this is the cost of dissipation in one number. The success rate $0.096$ is also your estimate of $\norm{u(T)}^2/\norm{u_0}^2$.
+\end{itemize}
 
-\begin{cfd}
-The price is the normalization $\alpha$, and it shows up everywhere. In the Carleman lecture, ``the normalization grows only mildly'' (46:46) is a statement about $\alpha$ for the Carleman matrix. Post-selection is rejection sampling: a small success probability means many repeated runs.
-\end{cfd}
+\paragraph{Contrast with uniform decay.} For $M=0.5\,I$ you would get $Mu_0=(0.3,\,0.4)$, the same direction as $u_0$. No ancilla is needed: do nothing to the qubits and multiply by $0.5$ classically.
+
+\paragraph{The normalization $\alpha$.} If $\norm M>1$ one block-encodes $M/\alpha$ with $\alpha\ge\norm M$, and the success probability becomes $\norm{M\psi}^2/\alpha^2$. A large $\alpha$ means more discarded runs. In the Carleman lecture, ``the normalization grows only mildly'' (46:46) is a statement about $\alpha$ for the Carleman matrix.
 
 \subsection{History states: solve all time steps at once}
 Discretize time (forward Euler shown; higher order works the same way) and write every step as one big linear system:
