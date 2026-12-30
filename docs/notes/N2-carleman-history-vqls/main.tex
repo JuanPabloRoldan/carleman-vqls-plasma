@@ -1,0 +1,125 @@
+\documentclass[11pt]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,booktabs,graphicx,hyperref,xcolor}
+\newcommand{\ket}[1]{|#1\rangle}
+\newcommand{\bra}[1]{\langle #1|}
+\title{Note 2: VQLS on the Carleman history-state system\\\large Conditioning, expressivity and trainability as the nonlinearity parameter $R\to1$}
+\author{Juan P.\ Roldan\thanks{Code and first draft written with Claude (Anthropic); derivations checked by the author. See the repository AI-use statement.}}
+\date{Working draft, December 30, 2026}
+\begin{document}
+\maketitle
+
+\section{Question}
+Carleman linearization turns a weakly nonlinear ODE into a linear one whose truncation error decays like $R^K$, where $R$ measures the strength of the nonlinearity relative to dissipation \cite{liu2021}. Quantum linear solvers act on the resulting linear system. As $R\to1$ the Carleman series stops converging. We ask what happens \emph{before} that point to a variational quantum linear solver (VQLS) \cite{bravo2019} applied to the full time history of the Carleman system:
+\begin{enumerate}
+\item Does the linear system become worse conditioned as $R\to 1$?
+\item Does the solution become harder for a fixed-depth circuit to represent?
+\item Does the cost landscape become harder to train (smaller gradients)?
+\end{enumerate}
+Prior VQLS--Carleman work used a single value of $R$ \cite{liuwang2026,nrl2026}. Here we sweep $R$ systematically.
+
+\section{Model}
+\subsection{Carleman system}
+Take $\dot u = -\nu u + a u^2$, $u(0)=u_0$, with $R = |a u_0|/\nu$. Define $y_k = u^k$. Then
+\begin{equation}
+\dot y_k = k u^{k-1}\dot u = k u^{k-1}(-\nu u + a u^2) = -k\nu\, y_k + k a\, y_{k+1}.
+\end{equation}
+Truncating at level $K$ (dropping $y_{K+1}$) gives $\dot y = A_K y$, $y(0) = (u_0,u_0^2,\dots,u_0^K)^T$, with $A_K$ upper bidiagonal. For $K=4$:
+\begin{equation}
+A_4 = \begin{pmatrix} -\nu & a & 0 & 0\\ 0 & -2\nu & 2a & 0\\ 0 & 0 & -3\nu & 3a\\ 0&0&0&-4\nu\end{pmatrix}.
+\end{equation}
+
+\subsection{History-state system}
+Forward Euler with step $h$ gives $y^{(j+1)} = (I + hA_K)\,y^{(j)}$. Moving everything to the left and stacking $N_t$ time blocks $x = (y^{(0)},\dots,y^{(N_t-1)})$ gives $Bx = b$ with
+\begin{equation}
+B = \begin{pmatrix} I &&&\\ -(I+hA_K) & I &&\\ & \ddots & \ddots &\\ && -(I+hA_K) & I\end{pmatrix},\qquad b = \begin{pmatrix} y(0)\\0\\\vdots\\0\end{pmatrix}.
+\end{equation}
+$x$ has $K N_t$ entries. With $K=4$ and $N_t = 2^{n-2}$ it fits on $n$ qubits: 2 Carleman qubits and $n-2$ time qubits.
+
+\paragraph{Worked example ($n=2$).} $\nu=1$, $a=0.5$, $u_0=0.5$, $h=0.25$, $K=2$, $N_t=2$:
+\begin{equation}
+I+hA_2 = \begin{pmatrix}0.75 & 0.125\\0 & 0.5\end{pmatrix},\quad
+B = \begin{pmatrix}1&0&0&0\\0&1&0&0\\-0.75&-0.125&1&0\\0&-0.5&0&1\end{pmatrix},\quad
+b = \begin{pmatrix}0.5\\0.25\\0\\0\end{pmatrix},
+\end{equation}
+so $x = (0.5,\ 0.25,\ 0.40625,\ 0.125)$. The exact solution is $u(0.25) = 0.41219$. The difference ($-0.006$) is the Euler error plus the truncation error.
+
+\paragraph{Check.} The script \texttt{carleman\_history.py} confirms that solving $Bx=b$ reproduces the time loop to $10^{-16}$. With $n=6$ ($K=4$, $N_t=16$, $h=0.05$), $\max_j|y^{(j)}_1 - u(t_j)| = 6.2\times10^{-3}, 7.8\times10^{-3}, 3.9\times10^{-2}, 1.9\times10^{-1}$ for $R = 0.3, 0.6, 0.9, 1.2$.
+
+\subsection{VQLS}
+The ansatz $V(\theta)$ has $L$ layers of $R_Y$ rotations on every qubit, each followed by a CNOT chain, plus a final $R_Y$ layer. That makes $(L+1)n$ parameters, and the amplitudes are real, which suffices because $x$ is real. With $\ket{x(\theta)} = V(\theta)\ket{0}$ and $\ket{b} = b/\|b\|$:
+\begin{align}
+C_G(\theta) &= 1 - \frac{|\bra{b}B\ket{x}|^2}{\bra{x}B^TB\ket{x}}, \\
+C_L(\theta) &= 1 - \frac1n\sum_{j=1}^n \Pr_{\phi}(q_j = 0),\qquad \ket\phi = \frac{U^\dagger B\ket{x}}{\|B\ket{x}\|},\ U\ket{0}=\ket{b}.
+\end{align}
+Both costs vanish if and only if $B\ket{x}\parallel\ket{b}$. Here $U$ is the Householder reflection that maps $e_0$ to $\ket{b}$. Everything is simulated exactly as a statevector, with no shot noise. The optimizer is L-BFGS-B.
+
+\section{Results}
+Parameters: $\nu=1$, $u_0=1$, $a=R$, $K=4$, $h=0.1$.
+
+\subsection{Conditioning}
+For $n=6$, $\kappa(B) = 11.7, 11.9, 12.2, 12.9, 13.3, 13.6, 13.9$ at $R = 0.2, 0.4, 0.6, 0.8, 0.9, 0.95, 1.0$. That is a 19\% increase across the whole range.
+
+\noindent\fbox{\parbox{0.97\linewidth}{\textbf{Check (Juan).} Explain why $\kappa(B)$ barely depends on $R$. $R$ enters only the superdiagonal of $A_K$, through $hka$, while the diagonal $1-hk\nu$ and the number of time blocks are fixed.}}
+
+\subsection{Expressivity}
+Figure~\ref{fig:res}(a) shows the best infidelity $1-|\langle x(\theta^*)|x\rangle|^2$ over 8 random starts. At $L=2$ the infidelity rises monotonically from $1.1\times10^{-2}$ ($R=0.2$) to $4.4\times10^{-2}$ ($R=1$). The best cost rises from $2.8\times10^{-3}$ to $2.4\times10^{-2}$. Deeper circuits ($L=4,6$) reach lower infidelity, but the curves are not monotone. With 8 starts, the deeper runs are limited by the optimizer, not by the ansatz.
+
+\subsection{Trainability}
+Figure~\ref{fig:res}(b) shows $\mathrm{Var}[\partial C/\partial\theta_0]$ at uniformly random $\theta$, with depth $L=n$.
+
+\begin{center}
+\begin{tabular}{ccccc}
+\toprule
+$n$ & global, $R=0.2$ & global, $R=1$ & local, $R=0.2$ & local, $R=1$\\
+\midrule
+4 & $2.0\times10^{-3}$ & $1.9\times10^{-3}$ & $4.9\times10^{-3}$ & $4.8\times10^{-3}$\\
+6 & $1.1\times10^{-4}$ & $1.0\times10^{-4}$ & $1.2\times10^{-3}$ & $1.2\times10^{-3}$\\
+8 & $7.4\times10^{-6}$ & $5.4\times10^{-6}$ & $3.0\times10^{-4}$ & $3.5\times10^{-4}$\\
+10 & $4.0\times10^{-7}$ & $5.0\times10^{-7}$ & $1.0\times10^{-4}$ & $8.4\times10^{-5}$\\
+\bottomrule
+\end{tabular}
+\end{center}
+
+The global-cost variance falls by a factor of about 4 per qubit, which is a barren plateau. The local-cost variance falls by a factor of about 2 per qubit over this range. Both are independent of $R$ to within sampling error.
+
+\subsection{Warm starts across $R$}
+At $n=6$, $L=4$ we sweep $R=0.2\to1$ and start each solve from the previous optimum. This needs 3{,}000--11{,}000 cost evaluations per point, against 12{,}000--15{,}000 for a single cold start. The final cost is equal or somewhat worse: the warm start can stay in the previous basin.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\linewidth]{../../../figures/n2_vqls_results.pdf}
+\caption{(a) Best infidelity vs $R$ at 6 qubits for ansatz depths $L=2,4,6$. (b) Variance of one gradient component vs qubit number, global vs local cost, at $R=0.2$ (solid) and $R=1$ (dashed).}
+\label{fig:res}
+\end{figure}
+
+\section{Discussion}
+At these sizes, pushing $R$ toward 1 does not make the history system ill-conditioned and does not change the gradient statistics. What it changes is the \emph{solution}: the normalized history state becomes harder to represent with a shallow hardware-efficient circuit. The trainability problem we observe comes from the cost function (global vs local) and is the known one \cite{cerezo2021}. It is not caused by the nonlinearity.
+
+\paragraph{The cost of loading $B$.} As a sum of Pauli strings, $B$ has 9, 67 and 331 terms at $n = 2, 4, 6$, independent of $R$. Each term costs circuit evaluations in hardware VQLS, so this naive decomposition is the main practical cost. $B = I - S\otimes(I+hA_K)$, with $S$ the lower shift on the time register, suggests a decomposition with far fewer terms. This is the next thing to build.
+
+\paragraph{Limitations.} Exact statevector simulation (no shots or noise); gradients by finite differences; at most 10 qubits; 8 random starts. The effect of $R$ on representability may change with a problem-informed ansatz.
+
+\section{Next steps}
+\begin{enumerate}
+\item Structured decomposition of $B$ through the shift operator, with term counts vs $n$.
+\item Shot-based cost estimation, and one IBM hardware run at $n=4$.
+\item More restarts and depths, and expressivity at $n=8$.
+\item Replace $A_K$ with the linear Vlasov--Hermite matrix (Stage 3).
+\end{enumerate}
+
+\begin{thebibliography}{9}
+\bibitem{liu2021} J.-P. Liu et al., Efficient quantum algorithm for dissipative nonlinear differential equations, PNAS 118 (2021).
+\bibitem{bravo2019} C. Bravo-Prieto et al., Variational quantum linear solver, arXiv:1909.05820; Quantum 7, 1188 (2023).
+\bibitem{cerezo2021} M. Cerezo et al., Cost function dependent barren plateaus in shallow parametrized quantum circuits, Nat. Commun. 12, 1791 (2021).
+\bibitem{liuwang2026} Liu \& Wang, VQLS on Carleman-linearized Duffing, arXiv:2605.15366.
+\bibitem{nrl2026} VQLS for Carleman-linearized Burgers with multigrid warm start, arXiv:2607.08976.
+\end{thebibliography}
+
+\appendix
+\section{Code}
+\texttt{stages/01-history-state-system/carleman\_history.py} (system builder, checks);
+\texttt{stages/02-vqls/vqls\_statevector.py} (ansatz, global cost, Pauli decomposition);
+\texttt{r\_sweep.py}, \texttt{scaling\_and\_warmstart.py}, \texttt{local\_cost\_scaling.py} (experiments);
+\texttt{make\_figures.py}. Logs and JSON results are in \texttt{stages/02-vqls/}.
+\end{document}
